@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>Property X-Ray</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+/* Layout: full-bleed camera, floating parcel tags pinned by compass bearing, bottom sheet for the targeted property. Single dark look on purpose (camera UI). */
+:root{
+  --lime:#BED62F; --green:#8CC63E; --grey:#585A5C; --ink:#000; --paper:#fff;
+  --glass:rgba(12,14,10,.72); --glass-hi:rgba(20,24,16,.9); --line:rgba(190,214,47,.35);
+  --muted:#b9bcb4; --warn:#ffb648;
+  --display:"Barlow Condensed","DIN Condensed","Arial Narrow",sans-serif;
+  --body:"Barlow","Helvetica Neue",Arial,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--ink);color:var(--paper);font:15px/1.4 var(--body);overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#111}
+#fake{position:fixed;inset:0;background:linear-gradient(#1d2a33 0%,#3b4a3a 55%,#2a2a2a 56%,#1b1b1b 100%);display:none}
+#fake.on{display:block}
+#stage{position:fixed;inset:0;pointer-events:none}
+
+/* HUD */
+.hud{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + 8px) max(12px,env(safe-area-inset-right,0px)) 8px max(12px,env(safe-area-inset-left,0px));display:flex;gap:8px;align-items:center;background:linear-gradient(rgba(0,0,0,.7),rgba(0,0,0,0));z-index:5}
+.brand{font:700 18px/1 var(--display);white-space:nowrap;letter-spacing:.04em;text-transform:uppercase}
+.brand b{color:var(--lime)}
+.chips{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.chip{font:600 12px/1 var(--display);letter-spacing:.06em;text-transform:uppercase;padding:6px 8px;border-radius:999px;background:var(--glass);border:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip.bad{border-color:var(--warn);color:var(--warn)}
+.iconbtn{background:var(--glass);border:1px solid var(--line);border-radius:999px;width:34px;height:34px;display:grid;place-items:center;font-weight:700}
+
+/* compass strip */
+.compass{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top,0px) + 52px);height:22px;z-index:4;overflow:hidden;pointer-events:none;mask-image:linear-gradient(90deg,transparent,#000 20%,#000 80%,transparent)}
+.compass .ticks{position:absolute;top:0;height:22px;white-space:nowrap;font:600 12px/22px var(--display);color:var(--muted);letter-spacing:.05em}
+.reticle{position:fixed;left:50%;top:38%;width:56px;height:56px;margin:-28px 0 0 -28px;border:2px solid rgba(190,214,47,.7);border-radius:50%;z-index:2;pointer-events:none}
+.reticle::after{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;background:var(--lime);border-radius:50%}
+
+/* parcel tags */
+.tag{position:absolute;transform:translate(-50%,-100%);pointer-events:auto;background:var(--glass);border:1px solid var(--line);border-radius:10px;padding:6px 9px 7px;min-width:130px;max-width:190px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transition:left .12s linear,top .2s ease,opacity .2s;text-align:left}
+.tag::after{content:"";position:absolute;left:50%;bottom:-7px;width:1px;height:7px;background:var(--line)}
+.tag .a{font:700 14px/1.1 var(--display);letter-spacing:.02em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag .o{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag .m{display:flex;gap:7px;white-space:nowrap;font:600 11px/1.2 var(--display);letter-spacing:.04em;color:var(--lime);margin-top:2px;font-variant-numeric:tabular-nums}
+.tag.hot{background:var(--glass-hi);border-color:var(--lime);box-shadow:0 0 0 2px rgba(190,214,47,.25)}
+.tag .pill{display:inline-block;font:700 10px/1 var(--display);letter-spacing:.08em;padding:3px 5px;border-radius:4px;background:var(--lime);color:#000;margin-left:4px;vertical-align:2px}
+
+/* sheet */
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#0c0e0a;border-top:2px solid var(--lime);border-radius:16px 16px 0 0;padding:10px max(16px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 14px) max(16px,env(safe-area-inset-left,0px));max-height:62%;overflow-y:auto;transform:translateY(calc(100% - 92px - env(safe-area-inset-bottom,0px)));transition:transform .25s ease;-webkit-user-select:text;user-select:text}
+.sheet.open{transform:none}
+.grab{width:40px;height:4px;border-radius:2px;background:var(--grey);margin:0 auto 8px}
+.sh-head{display:flex;gap:10px;align-items:flex-start}
+.sh-head h2{margin:0;font:700 22px/1.05 var(--display);text-transform:uppercase;letter-spacing:.02em;text-wrap:balance}
+.sh-head .sub{color:var(--muted);font-size:13px;margin-top:2px}
+.sh-head .dist{margin-left:auto;font:700 20px/1 var(--display);color:var(--lime);font-variant-numeric:tabular-nums;white-space:nowrap}
+.empty{color:var(--muted);font-size:14px;padding:6px 0 2px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:14px 0}
+.kv .k{font:600 11px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.kv .v{font-size:15px;font-weight:600;margin-top:3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kv.wide{grid-column:1/-1}
+.note{font-size:12px;color:var(--warn)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}
+.btn{flex:1 1 140px;border-radius:10px;padding:11px 12px;border:1px solid var(--line);background:#161a12;font:700 14px/1 var(--display);letter-spacing:.06em;text-transform:uppercase}
+.btn.primary{background:var(--lime);color:#000;border-color:var(--lime)}
+.btn[disabled]{opacity:.45}
+.roster{margin-top:8px;border-top:1px solid #222;padding-top:10px}
+.roster h3{margin:0 0 6px;font:700 14px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--lime)}
+.roster table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.roster td{padding:6px 4px;border-bottom:1px solid #1c1c1c;vertical-align:top}
+.roster td:first-child{font-weight:600;white-space:nowrap}
+.roster tr{cursor:pointer}
+.legal{font:11px/1.35 "Arial Narrow",Arial,sans-serif;color:#8a8d86;margin-top:12px}
+
+/* start screen */
+.start{position:fixed;inset:0;z-index:10;background:radial-gradient(120% 80% at 50% 0%,#24300b 0%,#000 60%);display:flex;flex-direction:column;justify-content:center;gap:18px;padding:calc(env(safe-area-inset-top,0px) + 24px) max(24px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 24px) max(24px,env(safe-area-inset-left,0px))}
+.start h1{margin:0;font:700 54px/.9 var(--display);text-transform:uppercase;letter-spacing:.01em}
+.start h1 span{color:var(--lime);display:block}
+.start p{margin:0;color:#d6d8d2;max-width:34ch}
+.start .btn{flex:none;padding:16px;font-size:17px}
+.start small{color:#8a8d86;max-width:40ch}
+.err{color:var(--warn);font-size:13px}
+
+/* settings */
+.panel{position:fixed;right:max(12px,env(safe-area-inset-right,0px));top:calc(env(safe-area-inset-top,0px) + 56px);z-index:8;width:min(300px,calc(100% - 24px));background:#0c0e0a;border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.panel label{font:600 12px/1 var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);display:flex;justify-content:space-between}
+.panel input[type=range]{width:100%;accent-color:var(--lime)}
+.row{display:flex;gap:8px}
+.row .btn{flex:1;padding:9px}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 110px);transform:translateX(-50%);background:var(--lime);color:#000;font:700 14px/1 var(--display);letter-spacing:.05em;text-transform:uppercase;padding:10px 14px;border-radius:999px;z-index:12;white-space:nowrap;max-width:calc(100% - 32px);overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){.tag,.sheet{transition:none}}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<div id="fake"></div>
+<div class="reticle" aria-hidden="true"></div>
+<div id="stage" aria-live="polite"></div>
+<div class="compass" aria-hidden="true"><div class="ticks" id="ticks"></div></div>
+
+<header class="hud">
+  <div class="brand">Property <b>X-Ray</b></div>
+  <div class="chips">
+    <span class="chip" id="cGps">GPS —</span>
+    <span class="chip" id="cHdg">— °</span>
+    <span class="chip" id="cCnt">0 parcels</span>
+  </div>
+  <button class="iconbtn" id="bSet" aria-label="Settings">⋯</button>
+</header>
+
+<div class="panel" id="panel" hidden>
+  <label for="fov">Camera width <span id="fovV">50°</span></label>
+  <input type="range" id="fov" min="30" max="80" value="50">
+  <label for="off">Compass correction <span id="offV">0°</span></label>
+  <input type="range" id="off" min="-45" max="45" value="0">
+  <label for="rad">Scan distance <span id="radV">120 m</span></label>
+  <input type="range" id="rad" min="40" max="300" step="10" value="120">
+  <div class="row"><button class="btn" id="bRefresh">Refresh data</button><button class="btn" id="bList">My list</button></div>
+  <div class="row"><button class="btn" id="bClose">Done</button></div>
+</div>
+
+<section class="sheet" id="sheet" aria-label="Property details">
+  <div class="grab"></div>
+  <div id="sheetBody"><div class="empty">Point the circle at a house or building. The closest one in line lights up here.</div></div>
+</section>
+
+<div class="start" id="start">
+  <h1>Property <span>X-Ray</span></h1>
+  <p>Point your iPhone down any Miami-Dade street. Owner, year built and last sale float over each property, straight from county public records.</p>
+  <button class="btn primary" id="bGo">Start scanning</button>
+  <button class="btn" id="bDemo">Try demo (Westchester, no camera)</button>
+  <div class="err" id="startErr"></div>
+  <small>Needs camera, location and motion access. Allow all three when Safari asks. Hold the phone upright, like taking a photo.</small>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(()=>{
+'use strict';
+const SERVICE='https://services.arcgis.com/8Pc9XBTAsYuxx9Ny/arcgis/rest/services/PaParcelView_gdb/FeatureServer/0/query';
+const FIELDS='FOLIO,TRUE_SITE_ADDR_NO_UNIT,TRUE_SITE_UNIT,TRUE_SITE_CITY,TRUE_SITE_ZIP_CODE,TRUE_OWNER1,TRUE_OWNER2,TRUE_MAILING_ADDR1,TRUE_MAILING_ADDR2,TRUE_MAILING_CITY,TRUE_MAILING_STATE,TRUE_MAILING_ZIP_CODE,TRUE_MAILING_COUNTRY,CONDO_FLAG,DOR_DESC,SUBDIVISION,BEDROOM_COUNT,BATHROOM_COUNT,HALF_BATHROOM_COUNT,FLOOR_COUNT,UNIT_COUNT,BUILDING_HEATED_AREA,BUILDING_ACTUAL_AREA,LOT_SIZE,YEAR_BUILT,ASSESSED_VAL_CUR,ASSESSMENT_YEAR_CUR,DOS_1,PRICE_1';
+const DEMO={lat:25.74745,lon:-80.32700}; // SW 80th Ave area, Westchester
+const $=id=>document.getElementById(id);
+const S={lat:null,lon:null,acc:null,heading:null,rawHeading:null,fov:50,off:0,radius:120,
+  props:[],lastFetch:null,fetching:false,demo:false,target:null,pinned:null,dragX:null};
+
+// ---------- settings (per-device convenience) ----------
+const store={get(k,d){try{const v=localStorage.getItem('pxr.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
+             set(k,v){try{localStorage.setItem('pxr.'+k,JSON.stringify(v))}catch(e){}}};
+S.fov=store.get('fov',50); S.off=store.get('off',0); S.radius=store.get('rad',120);
+const bindRange=(id,key,unit,sk)=>{const el=$(id),lab=$(id+'V');el.value=S[key];lab.textContent=S[key]+unit;
+  el.addEventListener('input',()=>{S[key]=+el.value;lab.textContent=S[key]+unit;store.set(sk,S[key]);if(key==='radius')maybeFetch(true)})};
+bindRange('fov','fov','°','fov');bindRange('off','off','°','off');bindRange('rad','radius',' m','rad');
+
+// ---------- geo math ----------
+const R=6371000,rad=d=>d*Math.PI/180,deg=r=>r*180/Math.PI;
+function dist(a,b,c,d){const p1=rad(a),p2=rad(c),dp=rad(c-a),dl=rad(d-b);const h=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function bearing(a,b,c,d){const p1=rad(a),p2=rad(c),dl=rad(d-b);const y=Math.sin(dl)*Math.cos(p2),x=Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl);return (deg(Math.atan2(y,x))+360)%360}
+const angDiff=(a,b)=>((a-b+540)%360)-180;
+
+// ---------- formatting ----------
+const money=n=>n==null?'—':'$'+Math.round(n).toLocaleString('en-US');
+const num=n=>n==null||n===0?'—':Math.round(n).toLocaleString('en-US');
+const dos=s=>{if(!s||String(s).length<8)return null;s=String(s);return new Date(+s.slice(0,4),+s.slice(4,6)-1,+s.slice(6,8))};
+const fmtDate=d=>d?d.toLocaleDateString('en-US',{month:'short',year:'numeric'}):'—';
+const ft=m=>Math.round(m*3.28084);
+const title=s=>(s||'').toLowerCase().replace(/\b([a-z])/g,c=>c.toUpperCase()).replace(/\b(Sw|Nw|Ne|Se|Llc|Inc|Tr|Pa)\b/g,c=>c.toUpperCase());
+const fmtFolio=f=>f&&f.length===13?`${f.slice(0,2)}-${f.slice(2,6)}-${f.slice(6,9)}-${f.slice(9)}`:(f||'—');
+
+// ---------- data ----------
+function jsonp(url){return new Promise((res,rej)=>{const cb='pxr'+Date.now()+Math.floor(Math.random()*1e4);const s=document.createElement('script');
+  const t=setTimeout(()=>{cleanup();rej(new Error('timeout'))},15000);
+  function cleanup(){clearTimeout(t);delete window[cb];s.remove()}
+  window[cb]=d=>{cleanup();res(d)};s.onerror=()=>{cleanup();rej(new Error('jsonp failed'))};s.src=url+'&callback='+cb;document.head.appendChild(s)})}
+async function query(lat,lon,r){
+  const p=new URLSearchParams({geometry:`${lon},${lat}`,geometryType:'esriGeometryPoint',inSR:'4326',distance:String(r),units:'esriSRUnit_Meter',
+    spatialRel:'esriSpatialRelIntersects',outFields:FIELDS,returnCentroid:'true',returnGeometry:'false',outSR:'4326',resultRecordCount:'2000',f:'json'});
+  const url=SERVICE+'?'+p;
+  let j;try{const r2=await fetch(url);j=await r2.json()}catch(e){j=await jsonp(url)}
+  if(j.error)throw new Error(j.error.message||'County service error');
+  return j.features||[];
+}
+// group condo units / multi-folio sites into one "site"
+function buildSites(features){
+  const sites=new Map();
+  for(const f of features){const a=f.attributes||{},c=f.centroid;if(!a.FOLIO||!c)continue;
+    const addr=(a.TRUE_SITE_ADDR_NO_UNIT||'').trim()||('Folio '+fmtFolio(a.FOLIO));
+    const key=addr+'|'+c.x.toFixed(4)+'|'+c.y.toFixed(4);
+    if(!sites.has(key))sites.set(key,{key,addr,lat:c.y,lon:c.x,units:[]});
+    sites.get(key).units.push(a)}
+  for(const s of sites.values()){s.units.sort((x,y)=>String(x.TRUE_SITE_UNIT||'').localeCompare(String(y.TRUE_SITE_UNIT||''),'en',{numeric:true}));
+    s.condo=s.units.length>1||s.units.some(u=>u.CONDO_FLAG==='Y');s.main=s.units[0]}
+  return [...sites.values()];
+}
+async function maybeFetch(force){
+  if(S.lat==null||S.fetching)return;
+  if(!force&&S.lastFetch&&dist(S.lat,S.lon,S.lastFetch.lat,S.lastFetch.lon)<S.radius*0.35)return;
+  S.fetching=true;$('cCnt').textContent='Loading…';
+  try{const f=await query(S.lat,S.lon,Math.max(S.radius+40,80));S.props=buildSites(f);S.lastFetch={lat:S.lat,lon:S.lon};
+    $('cCnt').textContent=S.props.length+' parcels';$('cCnt').classList.remove('bad')}
+  catch(e){$('cCnt').textContent='Data offline';$('cCnt').classList.add('bad');toast('Could not reach county records. Check signal.')}
+  finally{S.fetching=false}
+}
+
+// ---------- sensors ----------
+let camStream=null;
+async function startCamera(){
+  const v=$('cam');camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+  v.srcObject=camStream;await v.play().catch(()=>{});
+}
+function startGPS(){
+  if(!navigator.geolocation)throw new Error('No location on this device');
+  navigator.geolocation.watchPosition(p=>{S.lat=p.coords.latitude;S.lon=p.coords.longitude;S.acc=p.coords.accuracy;gpsChip();maybeFetch(false)},
+    e=>{$('cGps').textContent='GPS off';$('cGps').classList.add('bad');toast('Location blocked. Allow it in Settings › Safari.')},
+    {enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+}
+function gpsChip(){const c=$('cGps');c.textContent=S.demo?'Demo':'± '+ft(S.acc||0)+' ft';c.classList.toggle('bad',!S.demo&&S.acc>25)}
+function onOrient(e){
+  let h=null;
+  if(typeof e.webkitCompassHeading==='number')h=e.webkitCompassHeading;
+  else if(e.absolute&&e.alpha!=null)h=(360-e.alpha)%360;
+  if(h==null)return;
+  const so=(screen.orientation&&screen.orientation.angle)||window.orientation||0;h=(h+so+360)%360;
+  // circular smoothing
+  if(S.rawHeading==null)S.rawHeading=h;else S.rawHeading=(S.rawHeading+angDiff(h,S.rawHeading)*0.25+360)%360;
+}
+async function startCompass(){
+  if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){
+    const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted')throw new Error('Motion access was declined')}
+  window.addEventListener('deviceorientation',onOrient,true);
+  window.addEventListener('deviceorientationabsolute',onOrient,true);
+}
+
+// ---------- render loop ----------
+const stage=$('stage');const tagEls=new Map();
+function render(){
+  if(S.rawHeading!=null)S.heading=(S.rawHeading+S.off+360)%360;
+  if(S.heading!=null)$('cHdg').textContent=Math.round(S.heading)+'° '+card(S.heading);
+  drawCompass();
+  const W=innerWidth,H=innerHeight,half=S.fov/2;
+  const live=new Set();let best=null,bestScore=1e9;const placed=[];
+  if(S.lat!=null&&S.heading!=null){
+    const vis=[];
+    for(const s of S.props){const d=dist(S.lat,S.lon,s.lat,s.lon);if(d>S.radius||d<4)continue;
+      const b=bearing(S.lat,S.lon,s.lat,s.lon),da=angDiff(b,S.heading);s._d=d;s._da=da;
+      const score=Math.abs(da)*1.6+d*0.25; if(Math.abs(da)<14&&score<bestScore){bestScore=score;best=s}
+      if(Math.abs(da)<=half+4)vis.push(s)}
+    vis.sort((a,b)=>a._d-b._d);
+    for(const s of vis.slice(0,9)){
+      const x=W/2+(s._da/half)*(W/2);
+      const t=Math.min(1,s._d/S.radius);let y=H*0.62-t*H*0.3;
+      // de-overlap
+      for(const p of placed){if(Math.abs(p.x-x)<170&&Math.abs(p.y-y)<64)y=p.y-68}
+      placed.push({x,y});live.add(s.key);
+      let el=tagEls.get(s.key);if(!el){el=makeTag(s);tagEls.set(s.key,el);stage.appendChild(el)}
+      el.style.left=x+'px';el.style.top=Math.max(110,y)+'px';el.style.opacity=String(1-t*0.35);
+      el.querySelector('.dd').textContent=ft(s._d)+' ft';
+      el.classList.toggle('hot',(S.pinned||best)===s)}
+  }
+  for(const [k,el] of tagEls)if(!live.has(k)){el.remove();tagEls.delete(k)}
+  const t=S.pinned||best;
+  if(t!==S.target){S.target=t;showSheet(t)}else if(t&&t._d!=null){const dd=$('shDist');if(dd)dd.textContent=ft(t._d)+' ft'}
+  requestAnimationFrame(render);
+}
+function card(h){return ['N','NE','E','SE','S','SW','W','NW'][Math.round(h/45)%8]}
+function drawCompass(){
+  const el=$('ticks');if(S.heading==null){el.textContent='';return}
+  if(!el.dataset.built){let s='';for(let i=-1;i<3;i++)for(let a=0;a<360;a+=15){const l=a%90===0?['N','E','S','W'][a/90]:a%45===0?['NE','SE','SW','NW'][(a-45)/90]:'·';s+=`<span style="display:inline-block;width:${pxPerDeg()*15}px;text-align:center">${l}</span>`}el.innerHTML=s;el.dataset.built=pxPerDeg()}
+  const ppd=+el.dataset.built;el.style.left=(innerWidth/2-(S.heading+360)*ppd-ppd*7.5)+'px';
+}
+function pxPerDeg(){return innerWidth/S.fov}
+addEventListener('resize',()=>{delete $('ticks').dataset.built});
+$('fov').addEventListener('input',()=>{delete $('ticks').dataset.built});
+
+function makeTag(s){
+  const m=s.main,el=document.createElement('button');el.className='tag';el.type='button';
+  const sale=dos(m.DOS_1);
+  el.innerHTML='<div class="a"></div><div class="o"></div><div class="m"><span class="yb"></span><span class="sp"></span><span class="dd"></span></div>';
+  el.querySelector('.a').textContent=title(s.addr);
+  if(s.condo){const p=document.createElement('span');p.className='pill';p.textContent=s.units.length+' UNITS';el.querySelector('.a').appendChild(p)}
+  el.querySelector('.o').textContent=s.condo?(title(m.SUBDIVISION)||'Condo building'):title(m.TRUE_OWNER1);
+  el.querySelector('.yb').textContent=m.YEAR_BUILT?'BLT '+m.YEAR_BUILT:'';
+  el.querySelector('.sp').textContent=!s.condo&&m.PRICE_1>1000?money(m.PRICE_1).replace(/,\d{3}$/,'K'):'';
+  el.addEventListener('click',()=>{S.pinned=S.pinned===s?null:s;$('sheet').classList.add('open');if(S.pinned)toast('Locked on '+title(s.addr))});
+  return el;
+}
+
+// ---------- detail sheet ----------
+function kv(k,v,cls){const d=document.createElement('div');d.className='kv'+(cls?' '+cls:'');d.innerHTML='<div class="k"></div><div class="v"></div>';d.firstChild.textContent=k;d.lastChild.textContent=v;return d}
+function mailing(u){return [u.TRUE_MAILING_ADDR1,u.TRUE_MAILING_ADDR2,[u.TRUE_MAILING_CITY,u.TRUE_MAILING_STATE,u.TRUE_MAILING_ZIP_CODE].filter(Boolean).join(' '),u.TRUE_MAILING_COUNTRY&&u.TRUE_MAILING_COUNTRY!=='USA'?u.TRUE_MAILING_COUNTRY:''].filter(Boolean).map(title).join(', ')}
+function absentee(u){const m=(u.TRUE_MAILING_ADDR1||'').replace(/\s+/g,' ').trim().toUpperCase(),s=(u.TRUE_SITE_ADDR_NO_UNIT||'').replace(/\s+/g,' ').trim().toUpperCase();return m&&s&&!m.startsWith(s)}
+function showSheet(s,unit){
+  const body=$('sheetBody');body.textContent='';
+  if(!s){body.innerHTML='<div class="empty">Point the circle at a house or building. The closest one in line lights up here.</div>';return}
+  const u=unit||s.main;const sale=dos(u.DOS_1);
+  const head=document.createElement('div');head.className='sh-head';
+  head.innerHTML='<div style="min-width:0"><h2></h2><div class="sub"></div></div><div class="dist" id="shDist"></div>';
+  head.querySelector('h2').textContent=title(s.addr)+(unit&&u.TRUE_SITE_UNIT?' #'+u.TRUE_SITE_UNIT:'');
+  head.querySelector('.sub').textContent=[title(u.DOR_DESC),title(u.TRUE_SITE_CITY)].filter(Boolean).join(' · ');
+  head.querySelector('.dist').textContent=s._d!=null?ft(s._d)+' ft':'';
+  body.appendChild(head);
+  if(s.condo&&!unit){
+    const g=document.createElement('div');g.className='grid';
+    g.append(kv('Building',title(u.SUBDIVISION)||'—','wide'),kv('Units on record',String(s.units.length)),kv('Year built',u.YEAR_BUILT||'—'));
+    body.appendChild(g);
+  } else {
+    const g=document.createElement('div');g.className='grid';
+    const owners=[u.TRUE_OWNER1,u.TRUE_OWNER2].filter(Boolean).map(title).join(' & ');
+    g.append(kv('Owner',owners||'—','wide'));
+    const ls=kv('Last sale',sale?money(u.PRICE_1)+' · '+fmtDate(sale):'—');
+    if(u.PRICE_1!=null&&u.PRICE_1<=1000&&sale){const n=document.createElement('div');n.className='note';n.textContent='Non-market transfer (deed, trust or family)';ls.appendChild(n)}
+    g.append(ls,kv('Year built',u.YEAR_BUILT||'—'),
+      kv('Beds / baths',u.BEDROOM_COUNT?`${u.BEDROOM_COUNT} / ${u.BATHROOM_COUNT||0}${u.HALF_BATHROOM_COUNT?'.5':''}`:'—'),
+      kv('Living area',u.BUILDING_HEATED_AREA?num(u.BUILDING_HEATED_AREA)+' sq ft':'—'),
+      kv('Lot',u.LOT_SIZE?num(u.LOT_SIZE)+' sq ft':'—'),
+      kv('Assessed '+(u.ASSESSMENT_YEAR_CUR||''),money(u.ASSESSED_VAL_CUR)),
+      kv('Owner mailing address',mailing(u)||'—','wide'));
+    if(absentee(u)){const n=document.createElement('div');n.className='note';n.textContent='Absentee owner: mails to a different address';g.lastChild.appendChild(n)}
+    g.append(kv('Folio',fmtFolio(u.FOLIO)));
+    body.appendChild(g);
+    const a=document.createElement('div');a.className='actions';
+    a.innerHTML='<button class="btn primary" id="aSave">Save to my list</button><button class="btn" id="aCopy">Copy mailing label</button><button class="btn" disabled>Get contact · Step 3</button><button class="btn" disabled>Send postcard · Step 3</button>';
+    body.appendChild(a);
+    $('aSave').onclick=()=>saveLead(s,u);
+    $('aCopy').onclick=()=>copy([owners,mailing(u)].join('\n'));
+    if(unit){const b=document.createElement('button');b.className='btn';b.textContent='Back to building roster';b.style.width='100%';b.onclick=()=>showSheet(s);body.appendChild(b)}
+  }
+  if(s.condo&&!unit){
+    const r=document.createElement('div');r.className='roster';r.innerHTML='<h3>Unit roster</h3><div style="overflow-x:auto"><table><tbody></tbody></table></div>';
+    const tb=r.querySelector('tbody');
+    for(const x of s.units){const tr=document.createElement('tr');const sd=dos(x.DOS_1);
+      tr.innerHTML='<td></td><td></td><td></td>';tr.children[0].textContent=x.TRUE_SITE_UNIT?'#'+x.TRUE_SITE_UNIT:'—';
+      tr.children[1].textContent=title(x.TRUE_OWNER1)||'—';tr.children[2].textContent=sd&&x.PRICE_1>1000?money(x.PRICE_1)+' · '+sd.getFullYear():(sd?fmtDate(sd):'');
+      tr.onclick=()=>{S.pinned=s;S.target=s;showSheet(s,x)};tb.appendChild(tr)}
+    body.appendChild(r);
+  }
+  const l=document.createElement('div');l.className='legal';
+  l.textContent='Source: Miami-Dade County Property Appraiser public records. Information deemed reliable but not guaranteed; verify before use. Internal research tool for Daniel Barnard, Realtor® SL3648091, RESF Real Estate.';
+  body.appendChild(l);
+}
+$('sheet').addEventListener('click',e=>{if(e.target.classList.contains('grab')||e.target===$('sheet'))$('sheet').classList.toggle('open')});
+let ty=null;$('sheet').addEventListener('touchstart',e=>{ty=e.touches[0].clientY},{passive:true});
+$('sheet').addEventListener('touchend',e=>{if(ty==null)return;const dy=e.changedTouches[0].clientY-ty;if(dy<-30)$('sheet').classList.add('open');if(dy>40&&$('sheet').scrollTop<=0)$('sheet').classList.remove('open');ty=null},{passive:true});
+
+// ---------- my list ----------
+function saveLead(s,u){const list=store.get('leads',[]);if(list.some(x=>x.folio===u.FOLIO)){toast('Already on your list');return}
+  list.unshift({folio:u.FOLIO,addr:s.addr+(u.TRUE_SITE_UNIT?' #'+u.TRUE_SITE_UNIT:''),owner:[u.TRUE_OWNER1,u.TRUE_OWNER2].filter(Boolean).join(' & '),mail:mailing(u),yb:u.YEAR_BUILT,sale:u.PRICE_1,dos:u.DOS_1,saved:Date.now()});
+  store.set('leads',list);toast('Saved · '+list.length+' on your list')}
+function showList(){
+  const list=store.get('leads',[]);const body=$('sheetBody');body.textContent='';S.pinned={key:'__list',units:[]};S.target=S.pinned;
+  const h=document.createElement('div');h.className='sh-head';h.innerHTML='<div><h2>My list</h2><div class="sub"></div></div>';h.querySelector('.sub').textContent=list.length+' saved on this phone';body.appendChild(h);
+  const r=document.createElement('div');r.className='roster';r.innerHTML='<div style="overflow-x:auto"><table><tbody></tbody></table></div>';
+  for(const x of list){const tr=document.createElement('tr');tr.innerHTML='<td></td><td></td>';tr.children[0].textContent=title(x.addr);tr.children[1].textContent=title(x.owner);tb(r).appendChild(tr)}
+  body.appendChild(r);
+  const a=document.createElement('div');a.className='actions';a.innerHTML='<button class="btn primary" id="lCopy">Copy as spreadsheet rows</button><button class="btn" id="lBack">Back to scanning</button>';body.appendChild(a);
+  $('lCopy').onclick=()=>copy(['Address\tOwner\tMailing address\tYear built\tLast sale\tSale date\tFolio',...list.map(x=>[x.addr,x.owner,x.mail,x.yb||'',x.sale||'',x.dos||'',x.folio].join('\t'))].join('\n'));
+  $('lBack').onclick=()=>{S.pinned=null;S.target=undefined};
+  $('sheet').classList.add('open');
+}
+const tb=r=>r.querySelector('tbody');
+
+// ---------- utils ----------
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)}
+async function copy(text){try{await navigator.clipboard.writeText(text);toast('Copied')}catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('Copied')}catch(_){toast('Copy failed')}ta.remove()}}
+
+// ---------- settings panel ----------
+$('bSet').onclick=()=>{$('panel').hidden=!$('panel').hidden};
+$('bClose').onclick=()=>{$('panel').hidden=true};
+$('bRefresh').onclick=()=>{maybeFetch(true);$('panel').hidden=true};
+$('bList').onclick=()=>{$('panel').hidden=true;showList()};
+
+// ---------- start ----------
+$('bGo').onclick=async()=>{
+  $('startErr').textContent='';
+  try{await startCompass()}catch(e){$('startErr').textContent=e.message+'. Reload and tap Allow.';return}
+  try{await startCamera()}catch(e){$('startErr').textContent='Camera blocked. In Settings › Safari › Camera, choose Allow, then reload.';return}
+  try{startGPS()}catch(e){$('startErr').textContent=e.message;return}
+  $('start').hidden=true;requestAnimationFrame(render);
+};
+$('bDemo').onclick=()=>{
+  S.demo=true;S.lat=DEMO.lat;S.lon=DEMO.lon;S.acc=5;S.rawHeading=270;$('fake').classList.add('on');gpsChip();
+  $('start').hidden=true;maybeFetch(true);requestAnimationFrame(render);toast('Demo: drag sideways to turn');
+  let lx=null;addEventListener('pointerdown',e=>{if(e.target.closest('.sheet,.panel,.hud,.tag'))return;lx=e.clientX});
+  addEventListener('pointermove',e=>{if(lx==null)return;S.rawHeading=(S.rawHeading-(e.clientX-lx)/pxPerDeg()+360)%360;lx=e.clientX});
+  addEventListener('pointerup',()=>{lx=null});
+  addEventListener('keydown',e=>{if(e.key==='ArrowLeft')S.rawHeading=(S.rawHeading-5+360)%360;if(e.key==='ArrowRight')S.rawHeading=(S.rawHeading+5)%360});
+};
+if(!window.isSecureContext)$('startErr').textContent='Open this page over https:// so Safari allows the camera.';
+})();
+</script>
+</body>
+</html>

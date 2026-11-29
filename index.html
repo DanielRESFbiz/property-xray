@@ -25,7 +25,7 @@ html,body{height:100%;margin:0;background:var(--ink);color:var(--paper);font:15p
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#111}
-#fake{position:fixed;inset:0;background:linear-gradient(#1d2a33 0%,#3b4a3a 55%,#2a2a2a 56%,#1b1b1b 100%);display:none}
+#fake{position:fixed;inset:0;background:linear-gradient(#0f171d 0%,#1d2a33 30%,#3b4a3a 50%,#2a2a2a 50.2%,#1b1b1b 70%,#111 100%);background-size:100% 300%;background-position:0 50%;display:none}
 #fake.on{display:block}
 #stage{position:fixed;inset:0;pointer-events:none}
 
@@ -41,7 +41,7 @@ button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 /* compass strip */
 .compass{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top,0px) + 52px);height:22px;z-index:4;overflow:hidden;pointer-events:none;mask-image:linear-gradient(90deg,transparent,#000 20%,#000 80%,transparent)}
 .compass .ticks{position:absolute;top:0;height:22px;white-space:nowrap;font:600 12px/22px var(--display);color:var(--muted);letter-spacing:.05em}
-.reticle{position:fixed;left:50%;top:38%;width:56px;height:56px;margin:-28px 0 0 -28px;border:2px solid rgba(190,214,47,.7);border-radius:50%;z-index:2;pointer-events:none}
+.reticle{position:fixed;left:50%;top:46%;width:56px;height:56px;margin:-28px 0 0 -28px;border:2px solid rgba(190,214,47,.7);border-radius:50%;z-index:2;pointer-events:none}
 .reticle::after{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;background:var(--lime);border-radius:50%}
 
 /* parcel tags */
@@ -150,7 +150,7 @@ const SERVICE='https://services.arcgis.com/8Pc9XBTAsYuxx9Ny/arcgis/rest/services
 const FIELDS='FOLIO,TRUE_SITE_ADDR_NO_UNIT,TRUE_SITE_UNIT,TRUE_SITE_CITY,TRUE_SITE_ZIP_CODE,TRUE_OWNER1,TRUE_OWNER2,TRUE_MAILING_ADDR1,TRUE_MAILING_ADDR2,TRUE_MAILING_CITY,TRUE_MAILING_STATE,TRUE_MAILING_ZIP_CODE,TRUE_MAILING_COUNTRY,CONDO_FLAG,DOR_DESC,SUBDIVISION,BEDROOM_COUNT,BATHROOM_COUNT,HALF_BATHROOM_COUNT,FLOOR_COUNT,UNIT_COUNT,BUILDING_HEATED_AREA,BUILDING_ACTUAL_AREA,LOT_SIZE,YEAR_BUILT,ASSESSED_VAL_CUR,ASSESSMENT_YEAR_CUR,DOS_1,PRICE_1';
 const DEMO={lat:25.74745,lon:-80.32700}; // SW 80th Ave area, Westchester
 const $=id=>document.getElementById(id);
-const S={lat:null,lon:null,acc:null,heading:null,rawHeading:null,fov:50,off:0,radius:120,
+const S={lat:null,lon:null,acc:null,heading:null,rawHeading:null,pitch:0,rawPitch:null,fov:50,off:0,radius:120,
   props:[],lastFetch:null,fetching:false,demo:false,target:null,pinned:null,dragX:null};
 
 // ---------- settings (per-device convenience) ----------
@@ -231,7 +231,9 @@ function onOrient(e){
   if(h==null)return;
   const so=(screen.orientation&&screen.orientation.angle)||window.orientation||0;h=(h+so+360)%360;
   // circular smoothing
-  if(S.rawHeading==null)S.rawHeading=h;else S.rawHeading=(S.rawHeading+angDiff(h,S.rawHeading)*0.25+360)%360;
+  if(S.rawHeading==null)S.rawHeading=h;else S.rawHeading=(S.rawHeading+angDiff(h,S.rawHeading)*0.35+360)%360;
+  // camera tilt: phone upright = beta 90; tilting the camera up raises beta
+  if(typeof e.beta==='number'&&!so){const pt=Math.max(-60,Math.min(60,e.beta-90));S.rawPitch=S.rawPitch==null?pt:S.rawPitch+(pt-S.rawPitch)*0.3}
 }
 async function startCompass(){
   if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){
@@ -246,7 +248,11 @@ function render(){
   if(S.rawHeading!=null)S.heading=(S.rawHeading+S.off+360)%360;
   if(S.heading!=null)$('cHdg').textContent=Math.round(S.heading)+'° '+card(S.heading);
   drawCompass();
+  if(S.demo)$('fake').style.backgroundPosition='0 calc(50% + '+(-S.pitch*innerWidth/S.fov)+'px)';
   const W=innerWidth,H=innerHeight,half=S.fov/2;
+  if(S.rawPitch!=null)S.pitch=S.rawPitch;
+  const ppdV=W/S.fov; // same angular scale vertically
+  const horizon=H*0.5+S.pitch*ppdV;
   const live=new Set();let best=null,bestScore=1e9;const placed=[];
   if(S.lat!=null&&S.heading!=null){
     const vis=[];
@@ -257,12 +263,12 @@ function render(){
     vis.sort((a,b)=>a._d-b._d);
     for(const s of vis.slice(0,9)){
       const x=W/2+(s._da/half)*(W/2);
-      const t=Math.min(1,s._d/S.radius);let y=H*0.62-t*H*0.3;
+      const t=Math.min(1,s._d/S.radius);let y=horizon-deg(Math.atan(5/Math.max(s._d,6)))*ppdV;
       // de-overlap
       for(const p of placed){if(Math.abs(p.x-x)<170&&Math.abs(p.y-y)<64)y=p.y-68}
       placed.push({x,y});live.add(s.key);
       let el=tagEls.get(s.key);if(!el){el=makeTag(s);tagEls.set(s.key,el);stage.appendChild(el)}
-      el.style.left=x+'px';el.style.top=Math.max(110,y)+'px';el.style.opacity=String(1-t*0.35);
+      el.style.left=x+'px';el.style.top=Math.max(110,Math.min(H-110,y))+'px';el.style.opacity=String(1-t*0.35);
       el.querySelector('.dd').textContent=ft(s._d)+' ft';
       el.classList.toggle('hot',(S.pinned||best)===s)}
   }
@@ -388,10 +394,10 @@ $('bGo').onclick=async()=>{
 };
 $('bDemo').onclick=()=>{
   S.demo=true;S.lat=DEMO.lat;S.lon=DEMO.lon;S.acc=5;S.rawHeading=270;$('fake').classList.add('on');gpsChip();
-  $('start').hidden=true;maybeFetch(true);requestAnimationFrame(render);toast('Demo: drag sideways to turn');
-  let lx=null;addEventListener('pointerdown',e=>{if(e.target.closest('.sheet,.panel,.hud,.tag'))return;lx=e.clientX});
-  addEventListener('pointermove',e=>{if(lx==null)return;S.rawHeading=(S.rawHeading-(e.clientX-lx)/pxPerDeg()+360)%360;lx=e.clientX});
-  addEventListener('pointerup',()=>{lx=null});
+  $('start').hidden=true;maybeFetch(true);requestAnimationFrame(render);toast('Demo: drag to turn and tilt');
+  let lx=null,ly=null;S.rawPitch=0;addEventListener('pointerdown',e=>{if(e.target.closest('.sheet,.panel,.hud,.tag'))return;lx=e.clientX;ly=e.clientY});
+  addEventListener('pointermove',e=>{if(lx==null)return;S.rawHeading=(S.rawHeading-(e.clientX-lx)/pxPerDeg()+360)%360;S.rawPitch=Math.max(-40,Math.min(40,S.rawPitch+(e.clientY-ly)/pxPerDeg()));lx=e.clientX;ly=e.clientY});
+  addEventListener('pointerup',()=>{lx=null;ly=null});
   addEventListener('keydown',e=>{if(e.key==='ArrowLeft')S.rawHeading=(S.rawHeading-5+360)%360;if(e.key==='ArrowRight')S.rawHeading=(S.rawHeading+5)%360});
 };
 if(!window.isSecureContext)$('startErr').textContent='Open this page over https:// so Safari allows the camera.';

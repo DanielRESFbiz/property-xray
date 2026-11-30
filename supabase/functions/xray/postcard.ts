@@ -31,8 +31,11 @@ type Vars = { firstName: string; propertyAddress: string; note: string; photoUrl
 // left side. neighbor: Daniel's headshot owns the right side, so the photo is a tilted snapshot inset.
 // Guide: property photos in color, people in B&W, so the photo stays in color.
 const PHOTO_CSS: Record<Key, string> = {
+  // coach's stock house bleeds left of the panel, so two shade strips (above and below the green
+  // CTA bar) fade that leftover into the dark background without touching the text or the bar.
   coach: `.ph{position:absolute;left:3.2in;top:0;right:0;bottom:0;background-size:cover;background-position:center}
-.ph:before{content:"";position:absolute;left:0;top:0;bottom:0;width:.45in;background:linear-gradient(90deg,#161616,rgba(22,22,22,0))}`,
+.ph:before{content:"";position:absolute;left:0;top:0;bottom:0;width:.45in;background:linear-gradient(90deg,#161616,rgba(22,22,22,0))}
+.sh{position:absolute;left:2.7in;width:.55in;background:linear-gradient(90deg,rgba(22,22,22,0),#161616 45%)}`,
   biz: `.ph{position:absolute;left:3.333in;top:0;right:0;bottom:0;background-size:cover;background-position:center}
 .ph:before{content:"";position:absolute;left:0;top:0;bottom:0;width:.45in;background:linear-gradient(90deg,#1a1a1a,rgba(26,26,26,0))}`,
   neighbor: `.ph{position:absolute;right:.32in;bottom:.3in;width:2.05in;height:1.45in;background-size:cover;background-position:center;border:.06in solid #fff;box-shadow:0 .03in .12in rgba(0,0,0,.55);transform:rotate(-3deg)}`,
@@ -47,7 +50,8 @@ body{position:relative;font-family:"Open Sans","Helvetica Neue",Arial,sans-serif
 function front(key: Key, photo = "") {
   const ph = safeUrl(photo);
   const extra = ph ? `<style>${PHOTO_CSS[key]}</style>` : "";
-  const div = ph ? `<div class="ph" style="background-image:url('${esc(ph)}')"></div>` : "";
+  const shade = key === "coach" ? `<div class="sh" style="top:0;height:2.7in"></div><div class="sh" style="top:3.2in;bottom:0"></div>` : "";
+  const div = ph ? `${shade}<div class="ph" style="background-image:url('${esc(ph)}')"></div>` : "";
   return `<html><head>${HEAD}${extra}</head><body><img class="art" src="${ART}${key}-front.png?v=${ART_VERSION}">${div}</body></html>`;
 }
 

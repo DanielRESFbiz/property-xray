@@ -463,7 +463,7 @@ function deepDive(s,u,perFolio){
 }
 
 // ---------- outreach (contacts + postcards) ----------
-const api={url:()=>store.get('apiUrl',''),pin:()=>store.get('apiPin','')};
+const api={url:()=>store.get('apiUrl','')||'https://jnawdchwqtrkuttybcgn.supabase.co/functions/v1/xray',pin:()=>store.get('apiPin','')};
 $('apiUrl').value=api.url();$('apiPin').value=api.pin();
 $('apiUrl').addEventListener('change',()=>store.set('apiUrl',$('apiUrl').value.trim().replace(/\/$/,'')));
 $('apiPin').addEventListener('change',()=>store.set('apiPin',$('apiPin').value.trim()));

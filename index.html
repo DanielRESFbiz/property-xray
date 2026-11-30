@@ -77,6 +77,8 @@ button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 .roster td{padding:6px 4px;border-bottom:1px solid #1c1c1c;vertical-align:top}
 .roster td:first-child{font-weight:600;white-space:nowrap}
 .roster tr{cursor:pointer}
+.deep .grid{margin:8px 0 0}.deep table{width:100%}.deep td{padding:4px 4px 4px 0;font-size:12.5px}
+.links{display:flex;flex-wrap:wrap;gap:8px 14px}.links a,.linkbtn{color:var(--lime);font-weight:600;text-decoration:none;background:none;border:0;padding:0;font-size:14px}
 .legal{font:11px/1.35 "Arial Narrow",Arial,sans-serif;color:#8a8d86;margin-top:12px}
 
 /* start screen */
@@ -174,7 +176,7 @@ const num=n=>n==null||n===0?'—':Math.round(n).toLocaleString('en-US');
 const dos=s=>{if(!s||String(s).length<8)return null;s=String(s);return new Date(+s.slice(0,4),+s.slice(4,6)-1,+s.slice(6,8))};
 const fmtDate=d=>d?d.toLocaleDateString('en-US',{month:'short',year:'numeric'}):'—';
 const ft=m=>Math.round(m*3.28084);
-const title=s=>(s||'').toLowerCase().replace(/\b([a-z])/g,c=>c.toUpperCase()).replace(/\b(Sw|Nw|Ne|Se|Llc|Inc|Tr|Pa)\b/g,c=>c.toUpperCase());
+const title=s=>String(s||'').trim().toLowerCase().replace(/\b([a-z])/g,c=>c.toUpperCase()).replace(/\b(Sw|Nw|Ne|Se|Llc|Inc|Tr|Pa)\b/g,c=>c.toUpperCase());
 const fmtFolio=f=>f&&f.length===13?`${f.slice(0,2)}-${f.slice(2,6)}-${f.slice(6,9)}-${f.slice(9)}`:(f||'—');
 
 // ---------- data ----------
@@ -374,13 +376,80 @@ function showSheet(s,unit){
       tr.onclick=()=>{S.pinned=s;S.target=s;showSheet(s,x)};tb.appendChild(tr)}
     body.appendChild(r);
   }
+  body.appendChild(deepDive(s,u,!s.condo||!!unit));
   const l=document.createElement('div');l.className='legal';
-  l.textContent='Source: Miami-Dade County Property Appraiser public records. Information deemed reliable but not guaranteed; verify before use. Internal research tool for Daniel Barnard, Realtor® SL3648091, RESF Real Estate.';
+  l.textContent='Sources: Miami-Dade County Property Appraiser, Regulatory & Economic Resources (permits, code and building violations, zoning), FEMA flood maps, IRS Opportunity Zones. Public records. Information deemed reliable but not guaranteed; verify before use. Internal research tool for Daniel Barnard, Realtor® SL3648091, RESF Real Estate.';
   body.appendChild(l);
 }
 $('sheet').addEventListener('click',e=>{if(e.target.classList.contains('grab')||e.target===$('sheet'))$('sheet').classList.toggle('open')});
 let ty=null;$('sheet').addEventListener('touchstart',e=>{ty=e.touches[0].clientY},{passive:true});
 $('sheet').addEventListener('touchend',e=>{if(ty==null)return;const dy=e.changedTouches[0].clientY-ty;if(dy<-30)$('sheet').classList.add('open');if(dy>40&&$('sheet').scrollTop<=0)$('sheet').classList.remove('open');ty=null},{passive:true});
+
+// ---------- deep dive: flood, zoning, permits, violations, liens ----------
+const BASE='https://services.arcgis.com/8Pc9XBTAsYuxx9Ny/arcgis/rest/services/';
+const ddCache=new Map();
+async function arc(svc,params){const p=new URLSearchParams({returnGeometry:'false',f:'json',...params});const url=BASE+svc+'/FeatureServer/0/query?'+p;
+  let j;try{j=await (await fetch(url)).json()}catch(e){j=await jsonp(url)}if(j.error)throw new Error(j.error.message);return (j.features||[]).map(f=>f.attributes)}
+const atPt=(lat,lon,fields)=>({geometry:lon+','+lat,geometryType:'esriGeometryPoint',inSR:'4326',spatialRel:'esriSpatialRelIntersects',outFields:fields});
+async function loadDeep(s,u,perFolio){
+  const key=(perFolio?u.FOLIO:s.key);if(ddCache.has(key))return ddCache.get(key);
+  const safe=p=>p.catch(()=>null);const f=String(u.FOLIO||'').replace(/\D/g,'');
+  const jobs={
+    flood:safe(arc('FEMAFloodZone_gdb',atPt(s.lat,s.lon,'FZONE,ZONESUBTY,ELEV'))),
+    evac:safe(arc('HurricaneEvacZone_gdb',atPt(s.lat,s.lon,'ZONEID'))),
+    zoning:safe(arc('PAExclZoningPrimary_gdb',atPt(s.lat,s.lon,'PZDESC'))),
+    muni:safe(arc('Municipalitypoly_gdb',atPt(s.lat,s.lon,'NAME'))),
+    oz:safe(arc('QualifiedOpportunityZones_gdb',atPt(s.lat,s.lon,'GEOID10'))),
+  };
+  if(perFolio&&f){
+    jobs.permits=safe(arc('miamidade_permit_data',{where:`FolioNumber='${f}'`,outFields:'PermitIssuedDate,PermitNumber,ApplicationTypeDescription,DetailDescriptionComments,EstimatedValue,ContractorName',orderByFields:'PermitIssuedDate DESC',resultRecordCount:'8'}));
+    jobs.code=safe(arc('CodeComplianceViolation_Open_View',{where:`FOLIO LIKE '${f}%'`,outFields:'CASE_NUM,CASE_DATE,PROBLEM_DESC,STAT_DESC',resultRecordCount:'10'}));
+    jobs.liens=safe(arc('CodeComplianceViolation_Lien_View',{where:`FOLIO LIKE '${f}%'`,outFields:'CASE_NUM,CASE_DATE,PROBLEM_DESC,LN_RECDATE',resultRecordCount:'10'}));
+    jobs.bldg=safe(arc('Open_Building_Violations',{where:`FOLIO LIKE '${f}%'`,outFields:'CASE_NUM,VIOL_NAME,OPEN_DATE',resultRecordCount:'10'}));
+  }
+  const out={};await Promise.all(Object.entries(jobs).map(async([k,p])=>{out[k]=await p}));
+  ddCache.set(key,out);return out;
+}
+const epoch=v=>{if(v==null||v==='')return null;const d=typeof v==='number'?new Date(v):new Date(String(v).slice(0,10)+'T12:00:00');return isNaN(d)?null:d};
+function deepDive(s,u,perFolio){
+  const box=document.createElement('div');box.className='roster deep';box.innerHTML='<h3>Property intel</h3><div class="grid dd-grid"><div class="empty">Pulling flood, zoning, permits and violations…</div></div>';
+  const g=box.querySelector('.dd-grid');
+  loadDeep(s,u,perFolio).then(d=>{
+    if(!box.isConnected)return;g.textContent='';
+    const fz=d.flood&&d.flood[0];
+    const floodTxt=fz?('Zone '+fz.FZONE+(fz.ELEV>0?' · BFE '+fz.ELEV+' ft':'')):(d.flood?'Not mapped':'Unavailable');
+    const fk=kv('Flood zone',floodTxt);if(fz&&/^(A|V)/.test(fz.FZONE)){const n=document.createElement('div');n.className='note';n.textContent='High-risk zone: flood insurance likely required';fk.appendChild(n)}
+    const ev=d.evac&&d.evac[0];
+    g.append(fk,kv('Hurricane evac zone',ev?'Zone '+ev.ZONEID:(d.evac?'None':'Unavailable')),
+      kv('Zoning / land use',d.zoning&&d.zoning[0]?title(d.zoning[0].PZDESC):'—'),
+      kv('City',d.muni&&d.muni[0]?title(d.muni[0].NAME):(d.muni?'Unincorporated Miami-Dade':'—')),
+      kv('Opportunity Zone',d.oz?(d.oz.length?'Yes · tract '+d.oz[0].GEOID10.slice(-6):'No'):'—'));
+    if(perFolio){
+      const nCode=d.code?d.code.length:null,nLien=d.liens?d.liens.length:null,nBldg=d.bldg?d.bldg.length:null;
+      const flag=(k,n,items,fmt)=>{const e=kv(k,n==null?'Unavailable':n===0?'None':String(n)+(n>=10?'+':''));if(n){e.classList.add('wide');const ul=document.createElement('div');ul.className='note';ul.textContent=items.slice(0,3).map(fmt).join(' · ');e.appendChild(ul)}return e};
+      g.append(flag('Open code violations',nCode,d.code||[],x=>title(x.PROBLEM_DESC)+' ('+fmtDate(epoch(x.CASE_DATE))+')'),
+        flag('Code liens recorded',nLien,d.liens||[],x=>title(x.PROBLEM_DESC)+' · lien '+fmtDate(epoch(x.LN_RECDATE))),
+        flag('Open building violations',nBldg,d.bldg||[],x=>title(x.VIOL_NAME)+' ('+fmtDate(epoch(x.OPEN_DATE))+')'));
+      const pk=kv('Permits on record',d.permits==null?'Unavailable':d.permits.length?(d.permits.length>=8?'8+':d.permits.length)+' · latest first':'None in county system','wide');
+      if(d.permits&&d.permits.length){const t=document.createElement('table');t.style.marginTop='6px';const tb=document.createElement('tbody');t.appendChild(tb);
+        for(const p of d.permits.slice(0,6)){const tr=document.createElement('tr');tr.innerHTML='<td></td><td></td><td></td>';
+          const pd=epoch(p.PermitIssuedDate);tr.children[0].textContent=pd?pd.getFullYear():'';
+          tr.children[1].textContent=title(p.ApplicationTypeDescription)+(p.DetailDescriptionComments?': '+title(p.DetailDescriptionComments).slice(0,40):'');
+          tr.children[2].textContent=p.EstimatedValue&&+p.EstimatedValue>0?money(+p.EstimatedValue):'';tb.appendChild(tr)}
+        pk.appendChild(t)}
+      g.append(pk);
+      const links=document.createElement('div');links.className='kv wide';
+      const f=String(u.FOLIO||'');
+      links.innerHTML='<div class="k">Full records</div><div class="v links"></div>';
+      const lv=links.querySelector('.links');
+      for(const [txt,href] of [['Property Appraiser','https://www.miamidade.gov/Apps/PA/propertysearch/#/?folio='+f],['Tax bill & delinquency','https://miamidade.county-taxes.com/public/search/property_tax?search_query='+f]]){
+        const a=document.createElement('a');a.href=href;a.target='_blank';a.rel='noopener';a.textContent=txt+' ↗';lv.appendChild(a)}
+      const cb=document.createElement('button');cb.className='linkbtn';cb.textContent='Copy folio for iMapp';cb.onclick=()=>copy(f);lv.appendChild(cb);
+      g.append(links);
+    }
+  });
+  return box;
+}
 
 // ---------- my list ----------
 function saveLead(s,u){const list=store.get('leads',[]);if(list.some(x=>x.folio===u.FOLIO)){toast('Already on your list');return}

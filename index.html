@@ -531,6 +531,7 @@ async function showPostcard(s,u){
   main.innerHTML=`<div class="grid">
     <div class="kv wide"><div class="k">Mail to</div><div class="v" id="pcTo"></div></div>
     <div class="kv wide"><label class="k" for="pcTpl">Design</label><select id="pcTpl" class="inp" style="margin-top:4px"></select></div>
+    <div class="kv wide"><label class="k" for="pcHook">Hook (the offer on the back)</label><select id="pcHook" class="inp" style="margin-top:4px"></select></div>
     <div class="kv"><label class="k" for="pcFirst">Greeting name</label><input id="pcFirst" class="inp" style="margin-top:4px" maxlength="20"></div>
     <div class="kv"><label class="k" for="pcAddr">Mention address</label><input id="pcAddr" class="inp" style="margin-top:4px" maxlength="40"></div>
     <div class="kv wide"><label class="k" for="pcNote">Personal line (optional)</label><input id="pcNote" class="inp" style="margin-top:4px" maxlength="90" placeholder="e.g. Love what you did with the front garden!"></div>
@@ -561,8 +562,13 @@ async function showPostcard(s,u){
     row.append(inp,go);m.appendChild(row);return}
   const sel=$('pcTpl');for(const [k,v] of Object.entries(st.templates||{})){const o=document.createElement('option');o.value=k;o.textContent=v;sel.appendChild(o)}
   if(/^(OFFICE|STORE|RETAIL|WAREHOUSE|INDUSTRIAL|COMMERCIAL|HOTEL|RESTAURANT|MULTIFAMILY)/i.test(u.DOR_DESC||''))sel.value='biz';
+  const hookSel=$('pcHook');const hooks=st.hooks||[];
+  const fillHooks=()=>{const prev=store.get('hook_'+sel.value,'');hookSel.textContent='';
+    for(const h of hooks.filter(h=>h.for.includes(sel.value))){const o=document.createElement('option');o.value=h.id;o.textContent=h.label;hookSel.appendChild(o)}
+    if(prev&&[...hookSel.options].some(o=>o.value===prev))hookSel.value=prev;hookSel.parentElement.style.display=hookSel.options.length?'':'none'};
+  fillHooks();sel.addEventListener('change',fillHooks);hookSel.addEventListener('change',()=>store.set('hook_'+sel.value,hookSel.value));
   let photoPath='';
-  const vars=()=>({template:sel.value,firstName:$('pcFirst').value,propertyAddress:$('pcAddr').value,note:$('pcNote').value,photo:photoPath||undefined});
+  const vars=()=>({template:sel.value,hook:hookSel.value||undefined,firstName:$('pcFirst').value,propertyAddress:$('pcAddr').value,note:$('pcNote').value,photo:photoPath||undefined});
   const onPhoto=async(ev)=>{const f=ev.target.files&&ev.target.files[0];ev.target.value='';if(!f)return;
     const msg=$('pcPhotoMsg');msg.textContent='Uploading photo…';
     try{const data=await shrinkPhoto(f);$('pcThumb').src=data;$('pcThumb').style.display='';
@@ -572,7 +578,7 @@ async function showPostcard(s,u){
   $('pcCam').addEventListener('change',onPhoto);$('pcLib').addEventListener('change',onPhoto);
   $('pcPhotoX').onclick=()=>{photoPath='';$('pcThumb').style.display='none';$('pcPhotoX').style.display='none';$('pcPhotoMsg').textContent='Photo removed.';preview()};
   let tmr;const preview=async()=>{try{const r=await call('/postcard',{...vars(),preview:true});$('pcF').srcdoc=r.front;$('pcB').srcdoc=r.back;fit()}catch(e){$('pcMsg').textContent=e.message}};
-  for(const id of ['pcTpl','pcFirst','pcAddr','pcNote'])$(id).addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(preview,400)});
+  for(const id of ['pcTpl','pcHook','pcFirst','pcAddr','pcNote'])$(id).addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(preview,400)});
   addEventListener('resize',fit);await preview();
   const btn=$('pcSend');
   if(!st.postcards){btn.textContent='Postcards not switched on yet';$('pcMsg').textContent='Add a Lob key in Supabase to turn this on.';return}

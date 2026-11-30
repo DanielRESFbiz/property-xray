@@ -59,29 +59,55 @@ function front(key: Key, photo = "") {
 function back(key: Key, greeting: string, body: string) {
   const ink = TEMPLATES[key].ink;
   return `<html><head>${HEAD}<style>
-.msg{position:absolute;left:.32in;top:1.19in;width:2.44in;height:1.3in;overflow:hidden;color:${ink};font-size:7.3pt;line-height:1.28}
+.msg{position:absolute;left:.32in;top:1.19in;width:2.44in;height:1.3in;overflow:hidden;color:${ink};font-size:7.1pt;line-height:1.24}
 .msg .g{font-weight:700;font-size:8.4pt;margin-bottom:.04in}
 .msg p{margin-bottom:.045in}
+.msg p.h{font-weight:700;${key === "coach" ? "border-left:.03in solid #8CC63E;padding-left:.05in" : "color:#BED62F"}}
 </style></head><body><img class="art" src="${ART}${key}-back.png?v=${ART_VERSION}">
 <div class="msg"><div class="g">${greeting}</div>${body}</div></body></html>`;
 }
 
-export function renderPostcard(key: string, v: Vars): { front: string; back: string } {
+// Hooks: the offer line on the back. {place} becomes the mentioned address, or a generic phrase.
+// Rules: educational offers only (no promised prices, values, returns or timelines), describe the
+// property not the buyer (Fair Housing), and keep each under ~140 characters so it fits the panel.
+type Hook = { label: string; for: Key[]; text: string; place: string };
+export const HOOKS: Record<string, Hook> = {
+  market: { label: "Sale + rent value report", for: ["coach", "neighbor"], place: "your home",
+    text: "What could {place} sell for, or rent for, right now? Text COACH for a free market report." },
+  sold: { label: "What sold nearby", for: ["coach", "neighbor"], place: "your home",
+    text: "Curious what sold near you this year, and for how much? Text COACH and I'll send you the list. Free." },
+  equity: { label: "Equity check", for: ["coach", "neighbor"], place: "your home",
+    text: "Ever wonder how much equity you've built? Text COACH and I'll run your number using recent nearby sales." },
+  portability: { label: "Florida homestead portability", for: ["coach", "neighbor"], place: "your home",
+    text: "Homesteaded? Florida lets you carry up to $500K of your Save Our Homes savings to your next home. Text COACH to see yours." },
+  checkup: { label: "Property check-up (flood, permits)", for: ["coach", "neighbor"], place: "your home",
+    text: "Free property check-up: flood zone, permits on file and what they mean for your value. Text COACH and I'll send it." },
+  moveup: { label: "Move-Up game plan", for: ["coach", "neighbor"], place: "your home",
+    text: "Need more space, or ready for less? Text COACH for a Move-Up game plan: what you'd get, what you'd pay, and timing." },
+  bizvalue: { label: "Confidential value check", for: ["biz"], place: "your property or business",
+    text: "Text BIZ for a confidential, no-cost look at what {place} could bring in today's market." },
+  salelease: { label: "Sell vs. lease, side by side", for: ["biz"], place: "your property",
+    text: "Own the building? Text BIZ and I'll show you what {place} could sell for vs. lease for, side by side. Confidential." },
+  exit: { label: "Exit game plan (1-3 years)", for: ["biz"], place: "your business",
+    text: "Thinking about selling in the next 1-3 years? Text BIZ for a free exit game plan: timing, clean books, and knowing your number." },
+  x1031: { label: "1031 exchange conversation", for: ["biz"], place: "your property",
+    text: "Selling an investment property? Ask me how a 1031 exchange could help defer taxes. I'll loop in your CPA. Text BIZ." },
+  vacancy: { label: "Vacant space: market-rent check", for: ["biz"], place: "your property",
+    text: "Space sitting empty? Text BIZ for a free market-rent check on {place} and a game plan to get it leased." },
+};
+const DEFAULT_HOOK: Record<Key, string> = { coach: "market", neighbor: "market", biz: "bizvalue" };
+
+export function renderPostcard(key: string, v: Vars & { hook?: string }): { front: string; back: string } {
   const k: Key = key in TEMPLATES ? (key as Key) : "coach";
   const first = esc(v.firstName.trim());
   const hi = first ? `Hi ${first},` : "Hi neighbor,";
   const addr = esc(v.propertyAddress.trim());
   const note = v.note.trim() ? `<p>${esc(v.note.trim().slice(0, 90))}</p>` : "";
-  let body: string;
-  if (k === "biz") {
-    body = `<p>I'm Daniel Barnard with RESFbiz, the commercial and business side of RESF Real Estate, serving owners across Miami-Dade and Broward.</p>
-      <p>${addr ? `If you've ever thought about what's next for ${addr}, let's run the numbers together.` : "If you've ever thought about your exit game plan, let's run the numbers together."} Confidential, no pressure.</p>${note}`;
-  } else if (k === "neighbor") {
-    body = `<p>I'm Daniel Barnard, a Realtor® with RESF Real Estate and a Miami native. Around here they call me the Mayor of Westchester.</p>
-      <p>Whenever you want to know what's happening on your street, I'm one text away.</p>${note}`;
-  } else {
-    body = `<p>I'm Daniel Barnard, a Realtor® with RESF Real Estate. ${addr ? `I was out on your street and wanted to reach out about ${addr}.` : "I work right here in the neighborhood."}</p>
-      <p>Curious what your home could sell for? I'll build you a free game plan with nearby sales, timing and the numbers. No pressure.</p>${note}`;
-  }
-  return { front: front(k, v.photoUrl ?? ""), back: back(k, hi, body) };
+  const hk = Object.hasOwn(HOOKS, v.hook ?? "") && HOOKS[v.hook!].for.includes(k) ? HOOKS[v.hook!] : HOOKS[DEFAULT_HOOK[k]];
+  const hook = `<p class="h">${hk.text.replace("{place}", addr || hk.place)}</p>`;
+  let intro: string;
+  if (k === "biz") intro = "I'm Daniel Barnard with RESFbiz, the commercial and business side of RESF Real Estate.";
+  else if (k === "neighbor") intro = "I'm Daniel Barnard, a Realtor® with RESF Real Estate. Around here they call me the Mayor of Westchester.";
+  else intro = `I'm Daniel Barnard, a Realtor® with RESF Real Estate. ${addr ? `I was out on your street and noticed ${addr}.` : "I work right here in the neighborhood."}`;
+  return { front: front(k, v.photoUrl ?? ""), back: back(k, hi, `<p>${intro}</p>${hook}${note}`) };
 }

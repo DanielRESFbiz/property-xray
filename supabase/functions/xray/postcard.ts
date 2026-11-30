@@ -11,7 +11,7 @@
 const esc = (s: string) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
 const ART = "https://jnawdchwqtrkuttybcgn.supabase.co/storage/v1/object/public/cards/";
-const ART_VERSION = "1"; // bump after re-exporting art from Canva so Lob doesn't use a cached copy
+const ART_VERSION = "2"; // bump after re-exporting art from Canva so Lob doesn't use a cached copy
 
 // Canva source designs (print-size copies):
 //   coach    https://www.canva.com/d/-hY-1owRyimrxs2  (DAHcWbJKGy0)

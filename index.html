@@ -535,7 +535,15 @@ async function showPostcard(s,u){
   $('pcTo').textContent=[to.name,to.line1,to.line2,[to.city,to.state,to.zip].join(' ')].filter(Boolean).join(', ');
   $('pcFirst').value=firstNameOf(u.TRUE_OWNER1);$('pcAddr').value=title(s.addr)+(u.TRUE_SITE_UNIT?' #'+u.TRUE_SITE_UNIT:'');
   const fit=()=>{for(const id of ['pcF','pcB']){const f=$(id);if(f)f.style.transform='scale('+(f.parentElement.clientWidth/600)+')'}};
-  let st;try{st=await call('/status')}catch(e){$('pcMsg').textContent=e.message;$('pcSend').textContent='Not connected';return}
+  let st;try{st=await call('/status')}catch(e){
+    $('pcSend').textContent='Not connected';
+    const m=$('pcMsg');m.textContent='';m.style.fontSize='14px';m.style.color='var(--warn)';
+    const t=document.createElement('div');t.textContent=/PIN/i.test(e.message)||!api.pin()?'Enter your App PIN (the APP_PIN you saved in Supabase):':e.message;m.appendChild(t);
+    const row=document.createElement('div');row.className='row';row.style.marginTop='8px';
+    const inp=document.createElement('input');inp.className='inp';inp.type='password';inp.placeholder='App PIN';inp.value=api.pin();
+    const go=document.createElement('button');go.className='btn primary';go.textContent='Connect';go.style.flex='0 0 auto';
+    go.onclick=()=>{store.set('apiPin',inp.value.trim());$('apiPin').value=inp.value.trim();showPostcard(s,u)};
+    row.append(inp,go);m.appendChild(row);return}
   const sel=$('pcTpl');for(const [k,v] of Object.entries(st.templates||{})){const o=document.createElement('option');o.value=k;o.textContent=v;sel.appendChild(o)}
   if(/^(OFFICE|STORE|RETAIL|WAREHOUSE|INDUSTRIAL|COMMERCIAL|HOTEL|RESTAURANT|MULTIFAMILY)/i.test(u.DOR_DESC||''))sel.value='biz';
   const vars=()=>({template:sel.value,firstName:$('pcFirst').value,propertyAddress:$('pcAddr').value,note:$('pcNote').value});

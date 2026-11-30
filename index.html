@@ -96,6 +96,11 @@ button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 .panel input[type=range]{width:100%;accent-color:var(--lime)}
 .row{display:flex;gap:8px}
 .row .btn{flex:1;padding:9px}
+.inp{width:100%;background:#161a12;border:1px solid var(--line);border-radius:8px;color:var(--paper);padding:9px 10px;font:14px var(--body)}
+.badge{display:inline-block;font:700 10px/1 var(--display);letter-spacing:.08em;padding:3px 6px;border-radius:4px;margin-left:6px;vertical-align:2px}
+.badge.ok{background:var(--green);color:#000}.badge.no{background:var(--warn);color:#000}
+.pc{width:100%;aspect-ratio:6.25/4.25;border:1px solid #333;border-radius:6px;overflow:hidden;background:#fff;position:relative}
+.pc iframe{position:absolute;left:0;top:0;width:600px;height:408px;border:0;transform-origin:0 0}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 110px);transform:translateX(-50%);background:var(--lime);color:#000;font:700 14px/1 var(--display);letter-spacing:.05em;text-transform:uppercase;padding:10px 14px;border-radius:999px;z-index:12;white-space:nowrap;max-width:calc(100% - 32px);overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.on{opacity:1}
 @media (prefers-reduced-motion:reduce){.tag,.sheet{transition:none}}
@@ -125,6 +130,10 @@ button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
   <input type="range" id="off" min="-45" max="45" value="0">
   <label for="rad">Scan distance <span id="radV">120 m</span></label>
   <input type="range" id="rad" min="40" max="300" step="10" value="120">
+  <label for="apiUrl">Outreach server</label>
+  <input id="apiUrl" class="inp" placeholder="https://….supabase.co/functions/v1/xray" autocomplete="off">
+  <label for="apiPin">App PIN</label>
+  <input id="apiPin" class="inp" type="password" placeholder="PIN you set in Supabase" autocomplete="off">
   <div class="row"><button class="btn" id="bAll">Show all nearby tags</button></div>
   <div class="row"><button class="btn" id="bRefresh">Refresh data</button><button class="btn" id="bList">My list</button></div>
   <div class="row"><button class="btn" id="bClose">Done</button></div>
@@ -361,10 +370,12 @@ function showSheet(s,unit){
     g.append(kv('Folio',fmtFolio(u.FOLIO)));
     body.appendChild(g);
     const a=document.createElement('div');a.className='actions';
-    a.innerHTML='<button class="btn primary" id="aSave">Save to my list</button><button class="btn" id="aCopy">Copy mailing label</button><button class="btn" disabled>Get contact · Step 3</button><button class="btn" disabled>Send postcard · Step 3</button>';
+    a.innerHTML='<button class="btn primary" id="aSave">Save to my list</button><button class="btn" id="aCopy">Copy mailing label</button><button class="btn" id="aContact">Get contact</button><button class="btn" id="aCard">Send postcard</button>';
     body.appendChild(a);
     $('aSave').onclick=()=>saveLead(s,u);
     $('aCopy').onclick=()=>copy([owners,mailing(u)].join('\n'));
+    $('aContact').onclick=()=>showContact(s,u);
+    $('aCard').onclick=()=>showPostcard(s,u);
     if(unit){const b=document.createElement('button');b.className='btn';b.textContent='Back to building roster';b.style.width='100%';b.onclick=()=>showSheet(s);body.appendChild(b)}
   }
   if(s.condo&&!unit){
@@ -449,6 +460,102 @@ function deepDive(s,u,perFolio){
     }
   });
   return box;
+}
+
+// ---------- outreach (contacts + postcards) ----------
+const api={url:()=>store.get('apiUrl',''),pin:()=>store.get('apiPin','')};
+$('apiUrl').value=api.url();$('apiPin').value=api.pin();
+$('apiUrl').addEventListener('change',()=>store.set('apiUrl',$('apiUrl').value.trim().replace(/\/$/,'')));
+$('apiPin').addEventListener('change',()=>store.set('apiPin',$('apiPin').value.trim()));
+async function call(path,body){
+  if(!api.url()||!api.pin())throw new Error('Connect the outreach server first: ⋯ › Outreach server and App PIN.');
+  const r=await fetch(api.url()+path,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-app-pin':api.pin()},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('Server error '+r.status));return j;
+}
+function sheetPage(titleTxt,subTxt,back){
+  const body=$('sheetBody');body.textContent='';$('sheet').classList.add('open');
+  const h=document.createElement('div');h.className='sh-head';h.innerHTML='<div style="min-width:0"><h2></h2><div class="sub"></div></div>';
+  h.querySelector('h2').textContent=titleTxt;h.querySelector('.sub').textContent=subTxt;body.appendChild(h);
+  const main=document.createElement('div');body.appendChild(main);
+  const b=document.createElement('button');b.className='btn';b.style.width='100%';b.style.marginTop='12px';b.textContent='Back to property';b.onclick=back;body.appendChild(b);
+  return main;
+}
+const isPerson=n=>n&&!/\b(LLC|INC|CORP|CO|TR|TRUST|TRS|LTD|LP|BANK|ASSN|ASSOC|COMPANY|HOLDINGS|PROPERTIES|INVESTMENTS|GROUP|CHURCH|COUNTY|CITY|STATE|ESTATE|EST)\b/i.test(n);
+function firstNameOf(n){if(!isPerson(n))return'';const w=String(n).trim().split(/\s+/);return title(w[0]||'').replace(/[^A-Za-z'-]/g,'')}
+function siteParts(s,u){return {street:title(s.addr),city:title(u.TRUE_SITE_CITY)||'Miami',state:'FL',zip:String(u.TRUE_SITE_ZIP_CODE||'').slice(0,5)}}
+function fmtPhone(n){const d=String(n).replace(/\D/g,'').slice(-10);return d.length===10?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:n}
+
+async function showContact(s,u){
+  S.pinned=s;S.target=s;
+  const back=()=>showSheet(s,s.condo?u:undefined);
+  const main=sheetPage('Owner contact',title(u.TRUE_OWNER1)+' · '+title(s.addr),back);
+  main.innerHTML='<div class="empty">Looking up phones and emails…</div>';
+  try{
+    const r=await call('/skiptrace',{folio:u.FOLIO,ownerName:u.TRUE_OWNER1,...siteParts(s,u)});
+    main.textContent='';
+    if(!r.persons||!r.persons.length){main.innerHTML='<div class="empty">No contact match for this owner. You were not charged for a no-match.</div>';return}
+    for(const p of r.persons){
+      const box=document.createElement('div');box.className='roster';
+      const h=document.createElement('h3');h.textContent=title(p.name)||'Owner';if(p.age){h.textContent+=' · age '+p.age}
+      if(p.deceased){const b=document.createElement('span');b.className='badge no';b.textContent='DECEASED';h.appendChild(b)}
+      if(p.litigator){const b=document.createElement('span');b.className='badge no';b.textContent='TCPA LITIGATOR';h.appendChild(b)}
+      box.appendChild(h);
+      const t=document.createElement('table');const tb=document.createElement('tbody');t.appendChild(tb);
+      for(const ph of p.phones||[]){const tr=document.createElement('tr');tr.innerHTML='<td></td><td></td><td></td>';
+        tr.children[0].textContent=fmtPhone(ph.number);tr.children[1].textContent=title(ph.type||'');
+        const bad=ph.dnc||ph.tcpa||p.litigator;const b=document.createElement('span');b.className='badge '+(bad?'no':'ok');b.textContent=bad?(ph.tcpa||p.litigator?'DO NOT CONTACT':'ON DNC LIST'):'NOT ON DNC';tr.children[2].appendChild(b);
+        tr.onclick=()=>copy(fmtPhone(ph.number));tb.appendChild(tr)}
+      for(const e of p.emails||[]){const tr=document.createElement('tr');tr.innerHTML='<td colspan="3"></td>';tr.firstChild.textContent=e;tr.onclick=()=>copy(e);tb.appendChild(tr)}
+      box.appendChild(t);main.appendChild(box);
+    }
+    const n=document.createElement('div');n.className='legal';
+    n.textContent=(r.cached?'Saved lookup from '+fmtDate(new Date(r.fetched_at))+', no new charge. ':'')+'Tap a number or email to copy it. Never call or text numbers flagged DNC or Do Not Contact. Marketing texts need the owner\'s prior consent under the TCPA; postcards are the safe first touch.';
+    main.appendChild(n);
+  }catch(e){main.innerHTML='';const d=document.createElement('div');d.className='empty';d.textContent=e.message;main.appendChild(d)}
+}
+
+async function showPostcard(s,u){
+  S.pinned=s;S.target=s;
+  const back=()=>showSheet(s,s.condo?u:undefined);
+  const main=sheetPage('Send a postcard','To the owner’s mailing address',back);
+  const country=(u.TRUE_MAILING_COUNTRY||'USA').trim().toUpperCase();
+  const to={name:title([u.TRUE_OWNER1].filter(Boolean).join('')).slice(0,40),line1:title(u.TRUE_MAILING_ADDR1),line2:title(u.TRUE_MAILING_ADDR2||''),city:title(u.TRUE_MAILING_CITY),state:String(u.TRUE_MAILING_STATE||'').trim().toUpperCase(),zip:String(u.TRUE_MAILING_ZIP_CODE||'').trim().slice(0,5)};
+  if(country&&country!=='USA'&&country!=='US'){main.innerHTML='<div class="empty">This owner mails to an address outside the US. International postcards aren\'t set up yet.</div>';return}
+  main.innerHTML=`<div class="grid">
+    <div class="kv wide"><div class="k">Mail to</div><div class="v" id="pcTo"></div></div>
+    <div class="kv wide"><label class="k" for="pcTpl">Design</label><select id="pcTpl" class="inp" style="margin-top:4px"></select></div>
+    <div class="kv"><label class="k" for="pcFirst">Greeting name</label><input id="pcFirst" class="inp" style="margin-top:4px" maxlength="20"></div>
+    <div class="kv"><label class="k" for="pcAddr">Mention address</label><input id="pcAddr" class="inp" style="margin-top:4px" maxlength="40"></div>
+    <div class="kv wide"><label class="k" for="pcNote">Personal line (optional)</label><input id="pcNote" class="inp" style="margin-top:4px" maxlength="200" placeholder="e.g. Love what you did with the front garden!"></div>
+  </div>
+  <div class="pc"><iframe id="pcF" title="Postcard front" sandbox=""></iframe></div>
+  <div class="pc" style="margin-top:8px"><iframe id="pcB" title="Postcard back" sandbox=""></iframe></div>
+  <div class="actions" style="margin-top:10px"><button class="btn primary" id="pcSend" disabled>Checking server…</button></div>
+  <div class="legal" id="pcMsg"></div>`;
+  $('pcTo').textContent=[to.name,to.line1,to.line2,[to.city,to.state,to.zip].join(' ')].filter(Boolean).join(', ');
+  $('pcFirst').value=firstNameOf(u.TRUE_OWNER1);$('pcAddr').value=title(s.addr)+(u.TRUE_SITE_UNIT?' #'+u.TRUE_SITE_UNIT:'');
+  const fit=()=>{for(const id of ['pcF','pcB']){const f=$(id);if(f)f.style.transform='scale('+(f.parentElement.clientWidth/600)+')'}};
+  let st;try{st=await call('/status')}catch(e){$('pcMsg').textContent=e.message;$('pcSend').textContent='Not connected';return}
+  const sel=$('pcTpl');for(const [k,v] of Object.entries(st.templates||{})){const o=document.createElement('option');o.value=k;o.textContent=v;sel.appendChild(o)}
+  if(/^(OFFICE|STORE|RETAIL|WAREHOUSE|INDUSTRIAL|COMMERCIAL|HOTEL|RESTAURANT|MULTIFAMILY)/i.test(u.DOR_DESC||''))sel.value='biz';
+  const vars=()=>({template:sel.value,firstName:$('pcFirst').value,propertyAddress:$('pcAddr').value,note:$('pcNote').value});
+  let tmr;const preview=async()=>{try{const r=await call('/postcard',{...vars(),preview:true});$('pcF').srcdoc=r.front;$('pcB').srcdoc=r.back;fit()}catch(e){$('pcMsg').textContent=e.message}};
+  for(const id of ['pcTpl','pcFirst','pcAddr','pcNote'])$(id).addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(preview,400)});
+  addEventListener('resize',fit);await preview();
+  const btn=$('pcSend');
+  if(!st.postcards){btn.textContent='Postcards not switched on yet';$('pcMsg').textContent='Add a Lob key in Supabase to turn this on.';return}
+  const test=st.lob_mode==='test';btn.disabled=false;
+  btn.textContent=test?'Send test card (free, nothing mails)':'Mail it · about $0.91';
+  let armed=false;
+  btn.onclick=async()=>{
+    if(!test&&!armed){armed=true;btn.textContent='Tap again to mail to '+to.name.split(' ')[0];return}
+    btn.disabled=true;btn.textContent='Sending…';
+    try{const r=await call('/postcard',{...vars(),folio:u.FOLIO,to});
+      btn.textContent=r.test_mode?'Test card created':'Mailed ✓';
+      $('pcMsg').textContent=(r.test_mode?'Test mode: Lob rendered it but nothing was printed or charged. ':'In the mail. ')+(r.expected_delivery?'Expected delivery '+r.expected_delivery+'. ':'')+'Logged as '+r.id+'.';
+      toast(r.test_mode?'Test postcard created':'Postcard mailed');
+    }catch(e){btn.disabled=false;armed=false;btn.textContent=test?'Send test card (free, nothing mails)':'Mail it · about $0.91';$('pcMsg').textContent=e.message}
+  };
 }
 
 // ---------- my list ----------

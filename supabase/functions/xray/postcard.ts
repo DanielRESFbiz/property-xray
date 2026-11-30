@@ -24,15 +24,31 @@ export const TEMPLATES = {
 } as const;
 type Key = keyof typeof TEMPLATES;
 
-type Vars = { firstName: string; propertyAddress: string; note: string };
+type Vars = { firstName: string; propertyAddress: string; note: string; photoUrl?: string };
+
+// Where the owner's property photo goes on each front (inches, 6.25x4.25 artboard incl. bleed).
+// coach/biz: replaces the B&W stock photo panel on the right, full bleed, faded into the dark
+// left side. neighbor: Daniel's headshot owns the right side, so the photo is a tilted snapshot inset.
+// Guide: property photos in color, people in B&W, so the photo stays in color.
+const PHOTO_CSS: Record<Key, string> = {
+  coach: `.ph{position:absolute;left:3.2in;top:0;right:0;bottom:0;background-size:cover;background-position:center}
+.ph:before{content:"";position:absolute;left:0;top:0;bottom:0;width:.45in;background:linear-gradient(90deg,#161616,rgba(22,22,22,0))}`,
+  biz: `.ph{position:absolute;left:3.333in;top:0;right:0;bottom:0;background-size:cover;background-position:center}
+.ph:before{content:"";position:absolute;left:0;top:0;bottom:0;width:.45in;background:linear-gradient(90deg,#1a1a1a,rgba(26,26,26,0))}`,
+  neighbor: `.ph{position:absolute;right:.32in;bottom:.3in;width:2.05in;height:1.45in;background-size:cover;background-position:center;border:.06in solid #fff;box-shadow:0 .03in .12in rgba(0,0,0,.55);transform:rotate(-3deg)}`,
+};
+const safeUrl = (u: string) => /^https:\/\/jnawdchwqtrkuttybcgn\.supabase\.co\/storage\/v1\/object\/sign\/photos\//.test(u) ? u : "";
 
 const HEAD = `<meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:6.25in;height:4.25in;overflow:hidden}
 body{position:relative;font-family:"Open Sans","Helvetica Neue",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .art{position:absolute;left:0;top:0;width:6.25in;height:4.25in}</style>`;
 
-function front(key: Key) {
-  return `<html><head>${HEAD}</head><body><img class="art" src="${ART}${key}-front.png?v=${ART_VERSION}"></body></html>`;
+function front(key: Key, photo = "") {
+  const ph = safeUrl(photo);
+  const extra = ph ? `<style>${PHOTO_CSS[key]}</style>` : "";
+  const div = ph ? `<div class="ph" style="background-image:url('${esc(ph)}')"></div>` : "";
+  return `<html><head>${HEAD}${extra}</head><body><img class="art" src="${ART}${key}-front.png?v=${ART_VERSION}">${div}</body></html>`;
 }
 
 // Message panel: x 0.32in..2.76in, y 1.2in..2.46in (between the logo and the CTA bar on every back).
@@ -63,5 +79,5 @@ export function renderPostcard(key: string, v: Vars): { front: string; back: str
     body = `<p>I'm Daniel Barnard, a Realtor® with RESF Real Estate. ${addr ? `I was out on your street and wanted to reach out about ${addr}.` : "I work right here in the neighborhood."}</p>
       <p>Curious what your home could sell for? I'll build you a free game plan with nearby sales, timing and the numbers. No pressure.</p>${note}`;
   }
-  return { front: front(k), back: back(k, hi, body) };
+  return { front: front(k, v.photoUrl ?? ""), back: back(k, hi, body) };
 }

@@ -514,6 +514,13 @@ async function showContact(s,u){
   }catch(e){main.innerHTML='';const d=document.createElement('div');d.className='empty';d.textContent=e.message;main.appendChild(d)}
 }
 
+// Resize a phone photo to max 1600px on the long edge as a JPEG data URL. Drawing through an <img>
+// applies the EXIF rotation, so portrait shots don't come out sideways.
+function shrinkPhoto(file){return new Promise((ok,bad)=>{const url=URL.createObjectURL(file);const im=new Image();
+  im.onload=()=>{const k=Math.min(1,1600/Math.max(im.naturalWidth,im.naturalHeight));const c=document.createElement('canvas');
+    c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    URL.revokeObjectURL(url);ok(c.toDataURL('image/jpeg',0.85))};
+  im.onerror=()=>{URL.revokeObjectURL(url);bad(new Error('That file isn’t a photo this phone can read'))};im.src=url})}
 async function showPostcard(s,u){
   S.pinned=s;S.target=s;
   const back=()=>showSheet(s,s.condo?u:undefined);
@@ -527,6 +534,14 @@ async function showPostcard(s,u){
     <div class="kv"><label class="k" for="pcFirst">Greeting name</label><input id="pcFirst" class="inp" style="margin-top:4px" maxlength="20"></div>
     <div class="kv"><label class="k" for="pcAddr">Mention address</label><input id="pcAddr" class="inp" style="margin-top:4px" maxlength="40"></div>
     <div class="kv wide"><label class="k" for="pcNote">Personal line (optional)</label><input id="pcNote" class="inp" style="margin-top:4px" maxlength="90" placeholder="e.g. Love what you did with the front garden!"></div>
+    <div class="kv wide"><div class="k">Property photo (optional)</div>
+      <div class="row" style="margin-top:6px;gap:8px;align-items:center;flex-wrap:wrap">
+        <label class="btn primary" style="flex:0 0 auto">📷 Snap photo<input id="pcCam" type="file" accept="image/*" capture="environment" hidden></label>
+        <label class="btn" style="flex:0 0 auto">Library<input id="pcLib" type="file" accept="image/*" hidden></label>
+        <img id="pcThumb" alt="Property photo" style="display:none;height:44px;width:60px;object-fit:cover;border-radius:4px">
+        <button class="btn" id="pcPhotoX" style="display:none;flex:0 0 auto">Remove</button>
+      </div>
+      <div class="legal" id="pcPhotoMsg" style="margin-top:4px">Shoot from the street. Keep people, faces and license plates out of frame.</div></div>
   </div>
   <div class="pc"><iframe id="pcF" title="Postcard front" sandbox=""></iframe></div>
   <div class="pc" style="margin-top:8px"><iframe id="pcB" title="Postcard back" sandbox=""></iframe></div>
@@ -546,7 +561,16 @@ async function showPostcard(s,u){
     row.append(inp,go);m.appendChild(row);return}
   const sel=$('pcTpl');for(const [k,v] of Object.entries(st.templates||{})){const o=document.createElement('option');o.value=k;o.textContent=v;sel.appendChild(o)}
   if(/^(OFFICE|STORE|RETAIL|WAREHOUSE|INDUSTRIAL|COMMERCIAL|HOTEL|RESTAURANT|MULTIFAMILY)/i.test(u.DOR_DESC||''))sel.value='biz';
-  const vars=()=>({template:sel.value,firstName:$('pcFirst').value,propertyAddress:$('pcAddr').value,note:$('pcNote').value});
+  let photoPath='';
+  const vars=()=>({template:sel.value,firstName:$('pcFirst').value,propertyAddress:$('pcAddr').value,note:$('pcNote').value,photo:photoPath||undefined});
+  const onPhoto=async(ev)=>{const f=ev.target.files&&ev.target.files[0];ev.target.value='';if(!f)return;
+    const msg=$('pcPhotoMsg');msg.textContent='Uploading photo…';
+    try{const data=await shrinkPhoto(f);$('pcThumb').src=data;$('pcThumb').style.display='';
+      const r=await call('/photo',{folio:u.FOLIO,data});photoPath=r.path;$('pcPhotoX').style.display='';
+      msg.textContent='Photo added to the front of the card.';preview()}
+    catch(e){msg.textContent='Photo didn’t upload: '+e.message}};
+  $('pcCam').addEventListener('change',onPhoto);$('pcLib').addEventListener('change',onPhoto);
+  $('pcPhotoX').onclick=()=>{photoPath='';$('pcThumb').style.display='none';$('pcPhotoX').style.display='none';$('pcPhotoMsg').textContent='Photo removed.';preview()};
   let tmr;const preview=async()=>{try{const r=await call('/postcard',{...vars(),preview:true});$('pcF').srcdoc=r.front;$('pcB').srcdoc=r.back;fit()}catch(e){$('pcMsg').textContent=e.message}};
   for(const id of ['pcTpl','pcFirst','pcAddr','pcNote'])$(id).addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(preview,400)});
   addEventListener('resize',fit);await preview();

@@ -2,6 +2,7 @@
 // Holds the paid API keys server-side so they never ship in the public web app.
 //   GET  /xray/status     -> which services are configured, Lob test vs live
 //   POST /xray/skiptrace  -> owner phones / emails for one property (cached per folio)
+//   POST /xray/photo      -> store a property photo (private bucket) for a postcard front
 //   POST /xray/postcard   -> preview or mail one postcard through Lob
 // Every call must carry the x-app-pin header matching the APP_PIN secret.
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -117,12 +118,38 @@ async function skiptrace(req: Request) {
   return json(req, { cached: false, persons });
 }
 
+// ---------- property photos ----------
+// Photos go in the private "photos" bucket. Lob and the preview get a signed URL, so nobody
+// can browse the bucket. The app resizes to ~1500px JPEG before upload.
+const PHOTO_RE = /^[0-9]{0,20}-?[a-f0-9]{12}\.jpg$/;
+async function photo(req: Request) {
+  const b = await req.json();
+  const data = String(b.data ?? "").replace(/^data:image\/jpeg;base64,/, "");
+  if (!data || data.length > 6_000_000) return json(req, { error: "Photo missing or too large" }, 400);
+  const bin = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  if (bin[0] !== 0xff || bin[1] !== 0xd8) return json(req, { error: "Photo must be a JPEG" }, 400);
+  const folio = String(b.folio ?? "").replace(/\D/g, "").slice(0, 20);
+  const path = `${folio ? folio + "-" : ""}${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}.jpg`;
+  const { error } = await db().storage.from("photos").upload(path, bin, { contentType: "image/jpeg" });
+  if (error) return json(req, { error: "Couldn't save photo: " + error.message }, 500);
+  return json(req, { path });
+}
+async function photoUrl(path: unknown): Promise<string> {
+  if (!path) return "";
+  if (typeof path !== "string" || !PHOTO_RE.test(path)) throw new Error("Bad photo reference");
+  const { data, error } = await db().storage.from("photos").createSignedUrl(path, 60 * 60 * 24 * 30);
+  if (error || !data) throw new Error("Photo not found");
+  return data.signedUrl;
+}
+
 // ---------- postcards ----------
 async function postcard(req: Request) {
   const b = await req.json();
   const tpl = TEMPLATES[b.template as keyof typeof TEMPLATES];
   if (!tpl) return json(req, { error: "Unknown template" }, 400);
-  const { front, back } = renderPostcard(b.template, { firstName: b.firstName ?? "", propertyAddress: b.propertyAddress ?? "", note: b.note ?? "" });
+  let photo = "";
+  try { photo = await photoUrl(b.photo); } catch (e) { return json(req, { error: (e as Error).message }, 400); }
+  const { front, back } = renderPostcard(b.template, { firstName: b.firstName ?? "", propertyAddress: b.propertyAddress ?? "", note: b.note ?? "", photoUrl: photo });
   if (b.preview) return json(req, { front, back });
 
   const to = b.to ?? {};
@@ -142,7 +169,7 @@ async function postcard(req: Request) {
     front, back,
   });
   if (to.line2) form.set("to[address_line2]", to.line2);
-  const idem = `xray-${b.folio ?? ""}-${b.template}-${new Date().toISOString().slice(0, 10)}`;
+  const idem = `xray-${b.folio ?? ""}-${b.template}-${new Date().toISOString().slice(0, 10)}${b.photo ? "-" + String(b.photo).slice(-16, -4) : ""}`;
   const r = await fetch("https://api.lob.com/v1/postcards", {
     method: "POST",
     headers: { Authorization: "Basic " + btoa(key + ":"), "Content-Type": "application/x-www-form-urlencoded", "Idempotency-Key": idem },
@@ -154,6 +181,7 @@ async function postcard(req: Request) {
     folio: b.folio ?? null, template: b.template, to_name: to.name,
     to_address: [to.line1, to.line2, to.city, to.state, to.zip].filter(Boolean).join(", "),
     lob_id: res.id, test_mode: test, expected_delivery: res.expected_delivery_date ?? null,
+    photo_path: b.photo || null,
   });
   return json(req, { id: res.id, test_mode: test, expected_delivery: res.expected_delivery_date ?? null, preview_url: res.url ?? null });
 }
@@ -168,6 +196,7 @@ Deno.serve(async (req) => {
       return json(req, { skiptrace: !!env("BATCHDATA_API_KEY"), postcards: !!lob, lob_mode: lob ? (lob.startsWith("test_") ? "test" : "live") : null, templates: Object.fromEntries(Object.entries(TEMPLATES).map(([k, v]) => [k, v.label])) });
     }
     if (req.method === "POST" && path === "/skiptrace") return await skiptrace(req);
+    if (req.method === "POST" && path === "/photo") return await photo(req);
     if (req.method === "POST" && path === "/postcard") return await postcard(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {

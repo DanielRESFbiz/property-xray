@@ -54,7 +54,7 @@ button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 .tag .pill{display:inline-block;font:700 10px/1 var(--display);letter-spacing:.08em;padding:3px 5px;border-radius:4px;background:var(--lime);color:#000;margin-left:4px;vertical-align:2px}
 
 /* sheet */
-.sheet{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#0c0e0a;border-top:2px solid var(--lime);border-radius:16px 16px 0 0;padding:10px max(16px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 14px) max(16px,env(safe-area-inset-left,0px));max-height:62%;overflow-y:auto;transform:translateY(calc(100% - 92px - env(safe-area-inset-bottom,0px)));transition:transform .25s ease;-webkit-user-select:text;user-select:text}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#0c0e0a;border-top:2px solid var(--lime);border-radius:16px 16px 0 0;padding:10px max(16px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 14px) max(16px,env(safe-area-inset-left,0px));max-height:62%;overflow-y:auto;transform:translateY(calc(100% - 104px - env(safe-area-inset-bottom,0px)));transition:transform .25s ease;-webkit-user-select:text;user-select:text}
 .sheet.open{transform:none}
 .grab{width:40px;height:4px;border-radius:2px;background:var(--grey);margin:0 auto 8px}
 .sh-head{display:flex;gap:10px;align-items:flex-start}
@@ -123,13 +123,14 @@ button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
   <input type="range" id="off" min="-45" max="45" value="0">
   <label for="rad">Scan distance <span id="radV">120 m</span></label>
   <input type="range" id="rad" min="40" max="300" step="10" value="120">
+  <div class="row"><button class="btn" id="bAll">Show all nearby tags</button></div>
   <div class="row"><button class="btn" id="bRefresh">Refresh data</button><button class="btn" id="bList">My list</button></div>
   <div class="row"><button class="btn" id="bClose">Done</button></div>
 </div>
 
 <section class="sheet" id="sheet" aria-label="Property details">
   <div class="grab"></div>
-  <div id="sheetBody"><div class="empty">Point the circle at a house or building. The closest one in line lights up here.</div></div>
+  <div id="sheetBody"><div class="empty">Point the circle at a house. Its owner, year built and last sale show up right here.</div></div>
 </section>
 
 <div class="start" id="start">
@@ -183,7 +184,7 @@ function jsonp(url){return new Promise((res,rej)=>{const cb='pxr'+Date.now()+Mat
   window[cb]=d=>{cleanup();res(d)};s.onerror=()=>{cleanup();rej(new Error('jsonp failed'))};s.src=url+'&callback='+cb;document.head.appendChild(s)})}
 async function query(lat,lon,r){
   const p=new URLSearchParams({geometry:`${lon},${lat}`,geometryType:'esriGeometryPoint',inSR:'4326',distance:String(r),units:'esriSRUnit_Meter',
-    spatialRel:'esriSpatialRelIntersects',outFields:FIELDS,returnCentroid:'true',returnGeometry:'false',outSR:'4326',resultRecordCount:'2000',f:'json'});
+    spatialRel:'esriSpatialRelIntersects',outFields:FIELDS,returnCentroid:'true',returnGeometry:'true',geometryPrecision:'6',outSR:'4326',resultRecordCount:'2000',f:'json'});
   const url=SERVICE+'?'+p;
   let j;try{const r2=await fetch(url);j=await r2.json()}catch(e){j=await jsonp(url)}
   if(j.error)throw new Error(j.error.message||'County service error');
@@ -195,7 +196,7 @@ function buildSites(features){
   for(const f of features){const a=f.attributes||{},c=f.centroid;if(!a.FOLIO||!c)continue;
     const addr=(a.TRUE_SITE_ADDR_NO_UNIT||'').trim()||('Folio '+fmtFolio(a.FOLIO));
     const key=addr+'|'+c.x.toFixed(4)+'|'+c.y.toFixed(4);
-    if(!sites.has(key))sites.set(key,{key,addr,lat:c.y,lon:c.x,units:[]});
+    if(!sites.has(key))sites.set(key,{key,addr,lat:c.y,lon:c.x,units:[],rings:(f.geometry&&f.geometry.rings)||null});
     sites.get(key).units.push(a)}
   for(const s of sites.values()){s.units.sort((x,y)=>String(x.TRUE_SITE_UNIT||'').localeCompare(String(y.TRUE_SITE_UNIT||''),'en',{numeric:true}));
     s.condo=s.units.length>1||s.units.some(u=>u.CONDO_FLAG==='Y');s.main=s.units[0]}
@@ -242,6 +243,26 @@ async function startCompass(){
   window.addEventListener('deviceorientationabsolute',onOrient,true);
 }
 
+// ---------- aim: which parcel does the crosshair hit? ----------
+function toLocal(lon,lat){return [(lon-S.lon)*Math.cos(rad(S.lat))*111320,(lat-S.lat)*110574]}
+function inside(pt,ring){let c=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const [xi,yi]=ring[i],[xj,yj]=ring[j];if(((yi>pt[1])!==(yj>pt[1]))&&(pt[0]<(xj-xi)*(pt[1]-yi)/(yj-yi)+xi))c=!c}return c}
+// distance along ray (dx,dy) from origin to first edge of polygon, or Infinity
+function rayHit(ring,dx,dy){let best=Infinity;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const [x1,y1]=ring[j],[x2,y2]=ring[i];const ex=x2-x1,ey=y2-y1;const den=dx*ey-dy*ex;if(Math.abs(den)<1e-9)continue;
+  const t=(x1*ey-y1*ex)/den,u=(x1*dy-y1*dx)/den;if(t>0&&u>=0&&u<=1&&t<best)best=t}return best}
+function localRings(s){if(!s.rings)return null;if(s._ref!==S.lat+','+S.lon){s._lr=s.rings.map(r=>r.map(([x,y])=>toLocal(x,y)));s._ref=S.lat+','+S.lon}return s._lr}
+function aim(){
+  // cast the center ray first, then fan out a few degrees to absorb GPS/compass jitter
+  for(const off of [0,-2,2,-4,4,-7,7]){const h=rad(S.heading+off),dx=Math.sin(h),dy=Math.cos(h);let best=null,bt=Infinity;
+    for(const s of S.props){const lr=localRings(s);if(!lr)continue;if(lr.some(r=>inside([0,0],r))){s._mine=true;continue}s._mine=false;
+      for(const r of lr){const t=rayHit(r,dx,dy);if(t<bt&&t<=S.radius){bt=t;best=s}}}
+    if(best){best._hitD=bt;return best}}
+  return null;
+}
+let cand=null,candSince=0;
+function stableTarget(t){const now=performance.now();if(t!==cand){cand=t;candSince=now}
+  // only switch after the aim holds for a moment, so the card doesn't flicker
+  if(cand!==S.aimed&&now-candSince>220)S.aimed=cand;return S.aimed}
+
 // ---------- render loop ----------
 const stage=$('stage');const tagEls=new Map();
 function render(){
@@ -256,25 +277,28 @@ function render(){
   const live=new Set();let best=null,bestScore=1e9;const placed=[];
   if(S.lat!=null&&S.heading!=null){
     const vis=[];
-    for(const s of S.props){const d=dist(S.lat,S.lon,s.lat,s.lon);if(d>S.radius||d<4)continue;
+    for(const s of S.props){const d=dist(S.lat,S.lon,s.lat,s.lon);if(d>S.radius+40)continue;
       const b=bearing(S.lat,S.lon,s.lat,s.lon),da=angDiff(b,S.heading);s._d=d;s._da=da;
       const score=Math.abs(da)*1.6+d*0.25; if(Math.abs(da)<14&&score<bestScore){bestScore=score;best=s}
       if(Math.abs(da)<=half+4)vis.push(s)}
+    const hit=S.props.some(p=>p.rings)?aim():best;best=stableTarget(hit||null);
     vis.sort((a,b)=>a._d-b._d);
-    for(const s of vis.slice(0,9)){
-      const x=W/2+(s._da/half)*(W/2);
+    const show=S.allTags?vis.slice(0,9):vis.filter(v=>v===(S.pinned||best));
+    for(const s of show){
+      let x=W/2+(s._da/half)*(W/2);
       const t=Math.min(1,s._d/S.radius);let y=horizon-deg(Math.atan(5/Math.max(s._d,6)))*ppdV;
+      if(!S.allTags){x=W/2;y=H*0.46-40} // focus mode: card sits right above the crosshair
       // de-overlap
       for(const p of placed){if(Math.abs(p.x-x)<170&&Math.abs(p.y-y)<64)y=p.y-68}
       placed.push({x,y});live.add(s.key);
       let el=tagEls.get(s.key);if(!el){el=makeTag(s);tagEls.set(s.key,el);stage.appendChild(el)}
       el.style.left=x+'px';el.style.top=Math.max(110,Math.min(H-110,y))+'px';el.style.opacity=String(1-t*0.35);
-      el.querySelector('.dd').textContent=ft(s._d)+' ft';
+      el.querySelector('.dd').textContent=ft(s._hitD&&s===best?s._hitD:s._d)+' ft';
       el.classList.toggle('hot',(S.pinned||best)===s)}
   }
   for(const [k,el] of tagEls)if(!live.has(k)){el.remove();tagEls.delete(k)}
   const t=S.pinned||best;
-  if(t!==S.target){S.target=t;showSheet(t)}else if(t&&t._d!=null){const dd=$('shDist');if(dd)dd.textContent=ft(t._d)+' ft'}
+  if(t!==S.target){S.target=t;showSheet(t)}else if(t&&t._d!=null){const dd=$('shDist');if(dd)dd.textContent=ft(t._hitD||t._d)+' ft'}
   requestAnimationFrame(render);
 }
 function card(h){return ['N','NE','E','SE','S','SW','W','NW'][Math.round(h/45)%8]}
@@ -306,12 +330,13 @@ function mailing(u){return [u.TRUE_MAILING_ADDR1,u.TRUE_MAILING_ADDR2,[u.TRUE_MA
 function absentee(u){const m=(u.TRUE_MAILING_ADDR1||'').replace(/\s+/g,' ').trim().toUpperCase(),s=(u.TRUE_SITE_ADDR_NO_UNIT||'').replace(/\s+/g,' ').trim().toUpperCase();return m&&s&&!m.startsWith(s)}
 function showSheet(s,unit){
   const body=$('sheetBody');body.textContent='';
-  if(!s){body.innerHTML='<div class="empty">Point the circle at a house or building. The closest one in line lights up here.</div>';return}
+  if(!s){body.innerHTML='<div class="empty">Point the circle at a house. Its owner, year built and last sale show up right here.</div>';return}
   const u=unit||s.main;const sale=dos(u.DOS_1);
   const head=document.createElement('div');head.className='sh-head';
   head.innerHTML='<div style="min-width:0"><h2></h2><div class="sub"></div></div><div class="dist" id="shDist"></div>';
   head.querySelector('h2').textContent=title(s.addr)+(unit&&u.TRUE_SITE_UNIT?' #'+u.TRUE_SITE_UNIT:'');
-  head.querySelector('.sub').textContent=[title(u.DOR_DESC),title(u.TRUE_SITE_CITY)].filter(Boolean).join(' · ');
+  head.querySelector('.sub').textContent=s.condo&&!unit?[title(u.SUBDIVISION)||'Condo building',s.units.length+' units',u.YEAR_BUILT?'Built '+u.YEAR_BUILT:''].filter(Boolean).join(' · ')
+    :[title(u.TRUE_OWNER1),u.YEAR_BUILT?'Built '+u.YEAR_BUILT:'',sale&&u.PRICE_1>1000?'Sold '+money(u.PRICE_1)+' '+sale.getFullYear():''].filter(Boolean).join(' · ');
   head.querySelector('.dist').textContent=s._d!=null?ft(s._d)+' ft':'';
   body.appendChild(head);
   if(s.condo&&!unit){
@@ -379,6 +404,8 @@ let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on'
 async function copy(text){try{await navigator.clipboard.writeText(text);toast('Copied')}catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('Copied')}catch(_){toast('Copy failed')}ta.remove()}}
 
 // ---------- settings panel ----------
+S.allTags=store.get('all',false);const allLbl=()=>{$('bAll').textContent=S.allTags?'Show only the house I aim at':'Show all nearby tags'};allLbl();
+$('bAll').onclick=()=>{S.allTags=!S.allTags;store.set('all',S.allTags);allLbl()};
 $('bSet').onclick=()=>{$('panel').hidden=!$('panel').hidden};
 $('bClose').onclick=()=>{$('panel').hidden=true};
 $('bRefresh').onclick=()=>{maybeFetch(true);$('panel').hidden=true};

@@ -149,7 +149,7 @@ async function postcard(req: Request) {
   if (!tpl) return json(req, { error: "Unknown template" }, 400);
   let photo = "";
   try { photo = await photoUrl(b.photo); } catch (e) { return json(req, { error: (e as Error).message }, 400); }
-  const { front, back } = renderPostcard(b.template, { firstName: b.firstName ?? "", propertyAddress: b.propertyAddress ?? "", note: b.note ?? "", photoUrl: photo, hook: b.hook });
+  const { front, back } = renderPostcard(b.template, { firstName: b.firstName ?? "", propertyAddress: b.propertyAddress ?? "", note: b.note ?? "", photoUrl: photo, hook: b.hook, hookVars: b.hookVars && typeof b.hookVars === "object" ? b.hookVars : undefined });
   if (b.preview) return json(req, { front, back });
 
   const to = b.to ?? {};
@@ -193,7 +193,7 @@ Deno.serve(async (req) => {
   try {
     if (req.method === "GET" && path === "/status") {
       const lob = env("LOB_API_KEY");
-      return json(req, { skiptrace: !!env("BATCHDATA_API_KEY"), postcards: !!lob, lob_mode: lob ? (lob.startsWith("test_") ? "test" : "live") : null, templates: Object.fromEntries(Object.entries(TEMPLATES).map(([k, v]) => [k, v.label])), hooks: Object.entries(HOOKS).map(([id, h]) => ({ id, label: h.label, for: h.for })) });
+      return json(req, { skiptrace: !!env("BATCHDATA_API_KEY"), postcards: !!lob, lob_mode: lob ? (lob.startsWith("test_") ? "test" : "live") : null, templates: Object.fromEntries(Object.entries(TEMPLATES).map(([k, v]) => [k, v.label])), hooks: Object.entries(HOOKS).map(([id, h]) => ({ id, label: h.label, for: h.for, needs: h.needs ?? [] })) });
     }
     if (req.method === "POST" && path === "/skiptrace") return await skiptrace(req);
     if (req.method === "POST" && path === "/photo") return await photo(req);

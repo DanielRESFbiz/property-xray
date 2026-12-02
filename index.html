@@ -531,7 +531,7 @@ async function showPostcard(s,u){
   main.innerHTML=`<div class="grid">
     <div class="kv wide"><div class="k">Mail to</div><div class="v" id="pcTo"></div></div>
     <div class="kv wide"><label class="k" for="pcTpl">Design</label><select id="pcTpl" class="inp" style="margin-top:4px"></select></div>
-    <div class="kv wide"><label class="k" for="pcHook">Hook (the offer on the back)</label><select id="pcHook" class="inp" style="margin-top:4px"></select></div>
+    <div class="kv wide"><label class="k" for="pcHook">Hook (the offer on the back)</label><select id="pcHook" class="inp" style="margin-top:4px"></select><div class="legal" id="pcHookInfo" style="margin-top:4px"></div></div>
     <div class="kv"><label class="k" for="pcFirst">Greeting name</label><input id="pcFirst" class="inp" style="margin-top:4px" maxlength="20"></div>
     <div class="kv"><label class="k" for="pcAddr">Mention address</label><input id="pcAddr" class="inp" style="margin-top:4px" maxlength="40"></div>
     <div class="kv wide"><label class="k" for="pcNote">Personal line (optional)</label><input id="pcNote" class="inp" style="margin-top:4px" maxlength="90" placeholder="e.g. Love what you did with the front garden!"></div>
@@ -563,12 +563,31 @@ async function showPostcard(s,u){
   const sel=$('pcTpl');for(const [k,v] of Object.entries(st.templates||{})){const o=document.createElement('option');o.value=k;o.textContent=v;sel.appendChild(o)}
   if(/^(OFFICE|STORE|RETAIL|WAREHOUSE|INDUSTRIAL|COMMERCIAL|HOTEL|RESTAURANT|MULTIFAMILY)/i.test(u.DOR_DESC||''))sel.value='biz';
   const hookSel=$('pcHook');const hooks=st.hooks||[];
+  // Data for the county-record hooks: home anniversary (this owner's last market sale) and
+  // the most recent market sale within ~500 m (same street preferred).
+  const hookVars={},hookInfo={};const mon=d=>d.toLocaleDateString('en-US',{month:'short',year:'numeric'});
+  {const b=dos(u.DOS_1);if(b&&u.PRICE_1>1000){const y=Math.floor((Date.now()-b)/31557600000);
+    if(y>=1){hookVars.years=String(y);hookVars.boughtMonth=mon(b);
+      const nx=new Date(new Date().getFullYear(),b.getMonth(),b.getDate());if(nx<new Date())nx.setFullYear(nx.getFullYear()+1);
+      hookInfo.birthday='Bought '+fmtDate(b)+'. Best mailed a couple of weeks before '+nx.toLocaleDateString('en-US',{month:'short',day:'numeric'})+'.'}}}
+  const showInfo=()=>{$('pcHookInfo').textContent=hookInfo[hookSel.value]||''};
   const fillHooks=()=>{const prev=store.get('hook_'+sel.value,'');hookSel.textContent='';
-    for(const h of hooks.filter(h=>h.for.includes(sel.value))){const o=document.createElement('option');o.value=h.id;o.textContent=h.label;hookSel.appendChild(o)}
-    if(prev&&[...hookSel.options].some(o=>o.value===prev))hookSel.value=prev;hookSel.parentElement.style.display=hookSel.options.length?'':'none'};
-  fillHooks();sel.addEventListener('change',fillHooks);hookSel.addEventListener('change',()=>store.set('hook_'+sel.value,hookSel.value));
+    for(const h of hooks.filter(h=>h.for.includes(sel.value)&&(h.needs||[]).every(n=>hookVars[n]))){
+const o=document.createElement('option');o.value=h.id;o.textContent=h.label;hookSel.appendChild(o)}
+    if(prev&&[...hookSel.options].some(o=>o.value===prev))hookSel.value=prev;hookSel.parentElement.style.display=hookSel.options.length?'':'none';showInfo()};
+  fillHooks();sel.addEventListener('change',fillHooks);hookSel.addEventListener('change',()=>{store.set('hook_'+sel.value,hookSel.value);showInfo()});
+  (async()=>{try{const cut=Date.now()-365*864e5,street=x=>String(x||'').trim().replace(/^\d+[A-Z]?\s+/,'').toUpperCase();
+    const mine=street(u.TRUE_SITE_ADDR_NO_UNIT);
+    const sales=(await query(s.lat,s.lon,500)).map(f=>f.attributes||{}).filter(a=>a.FOLIO!==u.FOLIO&&a.PRICE_1>1000&&dos(a.DOS_1)&&dos(a.DOS_1)>=cut&&!/VACANT|COMMERCIAL|OFFICE|STORE|INDUSTRIAL/i.test(a.DOR_DESC||''));
+    if(!sales.length)return;
+    sales.sort((a,b)=>(street(b.TRUE_SITE_ADDR_NO_UNIT)===mine)-(street(a.TRUE_SITE_ADDR_NO_UNIT)===mine)||String(b.DOS_1).localeCompare(String(a.DOS_1)));
+    const x=sales[0],same=mine&&street(x.TRUE_SITE_ADDR_NO_UNIT)===mine;
+    hookVars.near=same?'on '+title(mine).replace(/[^A-Za-z0-9 .'-]/g,'').slice(0,40):'near you';hookVars.soldMonth=mon(dos(x.DOS_1));hookVars.soldPrice=money(x.PRICE_1);
+    hookInfo.justsold='Using the '+fmtDate(dos(x.DOS_1))+' sale at '+title(x.TRUE_SITE_ADDR_NO_UNIT)+(x.TRUE_SITE_UNIT?' #'+x.TRUE_SITE_UNIT:'')+' ('+money(x.PRICE_1)+'). The card shows the street, month and price, not the neighbor\'s address. County records can lag a few months.';
+    const was=hookSel.value;fillHooks();if(hookSel.value!==was)preview()}catch(e){}})();
+
   let photoPath='';
-  const vars=()=>({template:sel.value,hook:hookSel.value||undefined,firstName:$('pcFirst').value,propertyAddress:$('pcAddr').value,note:$('pcNote').value,photo:photoPath||undefined});
+  const vars=()=>({template:sel.value,hook:hookSel.value||undefined,hookVars,firstName:$('pcFirst').value,propertyAddress:$('pcAddr').value,note:$('pcNote').value,photo:photoPath||undefined});
   const onPhoto=async(ev)=>{const f=ev.target.files&&ev.target.files[0];ev.target.value='';if(!f)return;
     const msg=$('pcPhotoMsg');msg.textContent='Uploading photo…';
     try{const data=await shrinkPhoto(f);$('pcThumb').src=data;$('pcThumb').style.display='';

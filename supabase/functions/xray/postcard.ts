@@ -70,8 +70,21 @@ function back(key: Key, greeting: string, body: string) {
 // Hooks: the offer line on the back. {place} becomes the mentioned address, or a generic phrase.
 // Rules: educational offers only (no promised prices, values, returns or timelines), describe the
 // property not the buyer (Fair Housing), and keep each under ~140 characters so it fits the panel.
-type Hook = { label: string; for: Key[]; text: string; place: string };
+type Hook = { label: string; for: Key[]; text: string; place: string; needs?: string[] };
+// Values the app fills in from county records for the data-driven hooks. Each must match its
+// pattern or the card falls back to the default hook, so nothing odd ever prints.
+const VAR_RE: Record<string, RegExp> = {
+  near: /^(on [A-Za-z0-9 .'-]{2,40}|near you)$/,
+  soldMonth: /^[A-Z][a-z]{2} \d{4}$/,
+  soldPrice: /^\$\d{1,3}(,\d{3}){1,2}$/,
+  years: /^([1-9]|[1-9]\d)$/,
+  boughtMonth: /^[A-Z][a-z]{2} \d{4}$/,
+};
 export const HOOKS: Record<string, Hook> = {
+  justsold: { label: "Just sold near you", for: ["coach", "neighbor"], place: "your home", needs: ["near", "soldMonth", "soldPrice"],
+    text: "A home {near} sold in {soldMonth} for {soldPrice}. Curious what that means for yours? Text COACH and I'll show you the numbers." },
+  birthday: { label: "Home anniversary", for: ["coach", "neighbor"], place: "your home", needs: ["years", "boughtMonth"],
+    text: "Happy {years}-year home-iversary! You've owned your home since {boughtMonth}. Text COACH for a free update on what it's worth today." },
   market: { label: "Sale + rent value report", for: ["coach", "neighbor"], place: "your home",
     text: "What could {place} sell for, or rent for, right now? Text COACH for a free market report." },
   sold: { label: "What sold nearby", for: ["coach", "neighbor"], place: "your home",
@@ -97,14 +110,19 @@ export const HOOKS: Record<string, Hook> = {
 };
 const DEFAULT_HOOK: Record<Key, string> = { coach: "market", neighbor: "market", biz: "bizvalue" };
 
-export function renderPostcard(key: string, v: Vars & { hook?: string }): { front: string; back: string } {
+export function renderPostcard(key: string, v: Vars & { hook?: string; hookVars?: Record<string, unknown> }): { front: string; back: string } {
   const k: Key = key in TEMPLATES ? (key as Key) : "coach";
   const first = esc(v.firstName.trim());
   const hi = first ? `Hi ${first},` : "Hi neighbor,";
   const addr = esc(v.propertyAddress.trim());
   const note = v.note.trim() ? `<p>${esc(v.note.trim().slice(0, 90))}</p>` : "";
-  const hk = Object.hasOwn(HOOKS, v.hook ?? "") && HOOKS[v.hook!].for.includes(k) ? HOOKS[v.hook!] : HOOKS[DEFAULT_HOOK[k]];
-  const hook = `<p class="h">${hk.text.replace("{place}", addr || hk.place)}</p>`;
+  const hv = v.hookVars ?? {};
+  const varsOk = (h: Hook) => (h.needs ?? []).every((n) => typeof hv[n] === "string" && VAR_RE[n].test(hv[n] as string));
+  const pickd = Object.hasOwn(HOOKS, v.hook ?? "") ? HOOKS[v.hook!] : undefined;
+  const hk = pickd && pickd.for.includes(k) && varsOk(pickd) ? pickd : HOOKS[DEFAULT_HOOK[k]];
+  let text = hk.text.replace("{place}", addr || hk.place);
+  for (const n of hk.needs ?? []) text = text.replace(`{${n}}`, esc(hv[n] as string));
+  const hook = `<p class="h">${text}</p>`;
   let intro: string;
   if (k === "biz") intro = "I'm Daniel Barnard with RESFbiz, the commercial and business side of RESF Real Estate.";
   else if (k === "neighbor") intro = "I'm Daniel Barnard, a Realtor® with RESF Real Estate. Around here they call me the Mayor of Westchester.";

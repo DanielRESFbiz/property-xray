@@ -417,12 +417,13 @@ function roofBox(u){
   roofCache.get(f).then(r=>{
     const p=r[0];
     if(p){const pd=epoch(p.PermitIssuedDate);const yrs=pd?Math.floor((Date.now()-pd)/31557600000):null;
-      v.textContent=pd?fmtDate(pd):'Date not listed';
+      v.textContent=pd?pd.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'Date not listed';
       if(yrs!=null){const sm=document.createElement('small');sm.textContent=yrs<1?'this year':yrs+' yr'+(yrs>1?'s':'')+' ago';v.appendChild(sm)}
-      const kind=title(String(p.CategoryDescription1||p.DetailDescriptionComments||p.ApplicationTypeDescription||'').replace(/\\/g,''));
+      const raw=[p.CategoryDescription1,p.DetailDescriptionComments,p.ApplicationTypeDescription].join(' ').toUpperCase();
+      const kind=/TILE/.test(raw)?'Tile roof':/SHINGLE/.test(raw)?'Shingle roof':/METAL/.test(raw)?'Metal roof':/GRAVEL|SBS|LOW SLOPE|SINGLE PLY|FLAT|MODIFIED/.test(raw)?'Flat roof':/REPAIR/.test(raw)&&!/RE-?ROOF/.test(raw)?'Roof repair':'Re-roof';
       d.textContent=[kind,p.ContractorName&&!/^owner$/i.test(p.ContractorName)?title(p.ContractorName):(p.ContractorName?'Owner-builder':''),p.EstimatedValue&&+p.EstimatedValue>0?money(+p.EstimatedValue):'','#'+p.PermitNumber].filter(Boolean).join(' · ');
     } else {
-      box.classList.add('none');const yb=+u.YEAR_BUILT||0;
+      const yb=+u.YEAR_BUILT||0;if(!(yb>=2020&&f.startsWith('30')))box.classList.add('none');
       v.textContent='None since 2020';
       d.textContent=!f.startsWith('30')?'City permits may not be in county data. Check with the city building department.'
         :yb>=2020?'Built '+yb+', so the roof is original.'

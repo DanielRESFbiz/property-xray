@@ -77,6 +77,12 @@ button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 .roster td{padding:6px 4px;border-bottom:1px solid #1c1c1c;vertical-align:top}
 .roster td:first-child{font-weight:600;white-space:nowrap}
 .roster tr{cursor:pointer}
+.roof{margin:2px 0 12px;padding:10px 12px;border:2px solid var(--lime);border-radius:12px;background:rgba(190,214,47,.10)}
+.roof .k{font:700 11px/1 var(--display);letter-spacing:.1em;text-transform:uppercase;color:var(--lime)}
+.roof .v{font:700 24px/1.1 var(--display);margin-top:4px;font-variant-numeric:tabular-nums}
+.roof .v small{font:600 14px/1 var(--display);color:var(--muted);margin-left:6px}
+.roof .d{font-size:12.5px;color:var(--muted);margin-top:3px}
+.roof.none{border-color:var(--warn);background:rgba(255,180,60,.08)}.roof.none .k{color:var(--warn)}
 .deep .grid{margin:8px 0 0}.deep table{width:100%}.deep td{padding:4px 4px 4px 0;font-size:12.5px}
 .links{display:flex;flex-wrap:wrap;gap:8px 14px}.links a,.linkbtn{color:var(--lime);font-weight:600;text-decoration:none;background:none;border:0;padding:0;font-size:14px}
 .legal{font:11px/1.35 "Arial Narrow",Arial,sans-serif;color:#8a8d86;margin-top:12px}
@@ -368,6 +374,7 @@ function showSheet(s,unit){
       kv('Owner mailing address',mailing(u)||'—','wide'));
     if(absentee(u)){const n=document.createElement('div');n.className='note';n.textContent='Absentee owner: mails to a different address';g.lastChild.appendChild(n)}
     g.append(kv('Folio',fmtFolio(u.FOLIO)));
+    body.appendChild(roofBox(u));
     body.appendChild(g);
     const a=document.createElement('div');a.className='actions';
     a.innerHTML='<button class="btn primary" id="aSave">Save to my list</button><button class="btn" id="aCopy">Copy mailing label</button><button class="btn" id="aContact">Get contact</button><button class="btn" id="aCard">Send postcard</button>';
@@ -395,6 +402,35 @@ function showSheet(s,unit){
 $('sheet').addEventListener('click',e=>{if(e.target.classList.contains('grab')||e.target===$('sheet'))$('sheet').classList.toggle('open')});
 let ty=null;$('sheet').addEventListener('touchstart',e=>{ty=e.touches[0].clientY},{passive:true});
 $('sheet').addEventListener('touchend',e=>{if(ty==null)return;const dy=e.changedTouches[0].clientY-ty;if(dy<-30)$('sheet').classList.add('open');if(dy>40&&$('sheet').scrollTop<=0)$('sheet').classList.remove('open');ty=null},{passive:true});
+
+// ---------- last roof permit (highlighted on the card) ----------
+// County permit data starts in 2020 and covers unincorporated Miami-Dade (folio 30-) fully;
+// cities like Coral Gables or Miami issue their own permits, so a miss there isn't conclusive.
+const ROOF_WHERE="(UPPER(ApplicationTypeDescription) LIKE '%ROOF%' OR UPPER(CategoryDescription1) LIKE '%ROOF%' OR UPPER(CategoryDescription2) LIKE '%ROOF%' OR UPPER(DetailDescriptionComments) LIKE '%ROOF%')";
+const roofCache=new Map();
+function roofBox(u){
+  const f=String(u.FOLIO||'').replace(/\D/g,'');const box=document.createElement('div');box.className='roof';
+  box.innerHTML='<div class="k">Last roof permit</div><div class="v">…</div><div class="d"></div>';
+  const v=box.querySelector('.v'),d=box.querySelector('.d');
+  if(!f){v.textContent='—';return box}
+  if(!roofCache.has(f))roofCache.set(f,arc('miamidade_permit_data',{where:`FolioNumber='${f}' AND ${ROOF_WHERE}`,outFields:'PermitIssuedDate,PermitNumber,ApplicationTypeDescription,CategoryDescription1,DetailDescriptionComments,ContractorName,EstimatedValue',orderByFields:'PermitIssuedDate DESC',resultRecordCount:'1'}).catch(e=>{roofCache.delete(f);throw e}));
+  roofCache.get(f).then(r=>{
+    const p=r[0];
+    if(p){const pd=epoch(p.PermitIssuedDate);const yrs=pd?Math.floor((Date.now()-pd)/31557600000):null;
+      v.textContent=pd?fmtDate(pd):'Date not listed';
+      if(yrs!=null){const sm=document.createElement('small');sm.textContent=yrs<1?'this year':yrs+' yr'+(yrs>1?'s':'')+' ago';v.appendChild(sm)}
+      const kind=title(String(p.CategoryDescription1||p.DetailDescriptionComments||p.ApplicationTypeDescription||'').replace(/\\/g,''));
+      d.textContent=[kind,p.ContractorName&&!/^owner$/i.test(p.ContractorName)?title(p.ContractorName):(p.ContractorName?'Owner-builder':''),p.EstimatedValue&&+p.EstimatedValue>0?money(+p.EstimatedValue):'','#'+p.PermitNumber].filter(Boolean).join(' · ');
+    } else {
+      box.classList.add('none');const yb=+u.YEAR_BUILT||0;
+      v.textContent='None since 2020';
+      d.textContent=!f.startsWith('30')?'City permits may not be in county data. Check with the city building department.'
+        :yb>=2020?'Built '+yb+', so the roof is original.'
+        :'Roof is likely 2019 or older'+(yb?' (built '+yb+')':'')+'. Worth asking about: insurers look at roof age.';
+    }
+  }).catch(()=>{v.textContent='Unavailable';d.textContent='Couldn\'t reach county permit data. Tap the property again to retry.'});
+  return box;
+}
 
 // ---------- deep dive: flood, zoning, permits, violations, liens ----------
 const BASE='https://services.arcgis.com/8Pc9XBTAsYuxx9Ny/arcgis/rest/services/';

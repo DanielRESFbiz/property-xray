@@ -4,6 +4,9 @@
 //   POST /xray/skiptrace  -> owner phones / emails for one property (cached per folio)
 //   POST /xray/photo      -> store a property photo (private bucket) for a postcard front
 //   POST /xray/postcard   -> preview or mail one postcard through Lob
+//   GET  /xray/leads      -> Daniel's saved properties ("My list")
+//   POST /xray/leads      -> save one or more (existing rows keep their status and notes)
+//   POST /xray/leads/update, /xray/leads/delete -> status / notes, remove
 // Every call must carry the x-app-pin header matching the APP_PIN secret.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { HOOKS, renderPostcard, TEMPLATES } from "./postcard.ts";
@@ -142,6 +145,48 @@ async function photoUrl(path: unknown): Promise<string> {
   return data.signedUrl;
 }
 
+// ---------- my list ----------
+const STATUSES = ["new", "mailed", "talked", "appt", "listed", "closed", "notnow"];
+const str = (v: unknown, n: number) => (v == null ? null : String(v).slice(0, n));
+const num = (v: unknown) => (v == null || v === "" || isNaN(Number(v)) ? null : Number(v));
+async function leadsList(req: Request) {
+  const { data, error } = await db().from("leads").select("*").order("saved_at", { ascending: false }).limit(2000);
+  if (error) return json(req, { error: error.message }, 500);
+  return json(req, { leads: data });
+}
+async function leadsSave(req: Request) {
+  const b = await req.json();
+  const items = (Array.isArray(b.items) ? b.items : [b]).slice(0, 500);
+  const rows = items.map((x: Record<string, unknown>) => ({
+    folio: String(x.folio ?? "").replace(/\D/g, "").slice(0, 20), addr: str(x.addr, 120) ?? "", owner: str(x.owner, 160), mail: str(x.mail, 200),
+    yb: num(x.yb), sale: num(x.sale), dos: str(x.dos, 8), lat: num(x.lat), lon: num(x.lon),
+    ...(x.saved ? { saved_at: new Date(Number(x.saved)).toISOString() } : {}),
+  })).filter((r: { folio: string; addr: string }) => r.folio && r.addr);
+  if (!rows.length) return json(req, { error: "Nothing to save" }, 400);
+  const sb = db();
+  const { data: had } = await sb.from("leads").select("folio").in("folio", rows.map((r: { folio: string }) => r.folio));
+  const { error } = await sb.from("leads").upsert(rows, { onConflict: "folio", ignoreDuplicates: true });
+  if (error) return json(req, { error: error.message }, 500);
+  const { count } = await sb.from("leads").select("folio", { count: "exact", head: true });
+  return json(req, { saved: rows.length - (had?.length ?? 0), existed: had?.length ?? 0, total: count ?? null });
+}
+async function leadsUpdate(req: Request) {
+  const b = await req.json();
+  const folio = String(b.folio ?? "").replace(/\D/g, "");
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (b.status !== undefined) { if (!STATUSES.includes(b.status)) return json(req, { error: "Unknown status" }, 400); patch.status = b.status; }
+  if (b.notes !== undefined) patch.notes = String(b.notes).slice(0, 2000);
+  const { error } = await db().from("leads").update(patch).eq("folio", folio);
+  if (error) return json(req, { error: error.message }, 500);
+  return json(req, { ok: true });
+}
+async function leadsDelete(req: Request) {
+  const b = await req.json();
+  const { error } = await db().from("leads").delete().eq("folio", String(b.folio ?? "").replace(/\D/g, ""));
+  if (error) return json(req, { error: error.message }, 500);
+  return json(req, { ok: true });
+}
+
 // ---------- postcards ----------
 async function postcard(req: Request) {
   const b = await req.json();
@@ -183,6 +228,8 @@ async function postcard(req: Request) {
     lob_id: res.id, test_mode: test, expected_delivery: res.expected_delivery_date ?? null,
     photo_path: b.photo || null,
   });
+  // A real (non-test) mailing moves a saved property from "new" to "mailed".
+  if (!test && b.folio) await db().from("leads").update({ status: "mailed", updated_at: new Date().toISOString() }).eq("folio", String(b.folio)).eq("status", "new");
   return json(req, { id: res.id, test_mode: test, expected_delivery: res.expected_delivery_date ?? null, preview_url: res.url ?? null });
 }
 
@@ -197,6 +244,10 @@ Deno.serve(async (req) => {
     }
     if (req.method === "POST" && path === "/skiptrace") return await skiptrace(req);
     if (req.method === "POST" && path === "/photo") return await photo(req);
+    if (req.method === "GET" && path === "/leads") return await leadsList(req);
+    if (req.method === "POST" && path === "/leads") return await leadsSave(req);
+    if (req.method === "POST" && path === "/leads/update") return await leadsUpdate(req);
+    if (req.method === "POST" && path === "/leads/delete") return await leadsDelete(req);
     if (req.method === "POST" && path === "/postcard") return await postcard(req);
     return json(req, { error: "Not found" }, 404);
   } catch (e) {

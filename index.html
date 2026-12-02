@@ -615,20 +615,53 @@ const o=document.createElement('option');o.value=h.id;o.textContent=h.label;hook
   };
 }
 
-// ---------- my list ----------
-function saveLead(s,u){const list=store.get('leads',[]);if(list.some(x=>x.folio===u.FOLIO)){toast('Already on your list');return}
-  list.unshift({folio:u.FOLIO,addr:s.addr+(u.TRUE_SITE_UNIT?' #'+u.TRUE_SITE_UNIT:''),owner:[u.TRUE_OWNER1,u.TRUE_OWNER2].filter(Boolean).join(' & '),mail:mailing(u),yb:u.YEAR_BUILT,sale:u.PRICE_1,dos:u.DOS_1,saved:Date.now()});
-  store.set('leads',list);toast('Saved · '+list.length+' on your list')}
-function showList(){
-  const list=store.get('leads',[]);const body=$('sheetBody');body.textContent='';S.pinned={key:'__list',units:[]};S.target=S.pinned;
-  const h=document.createElement('div');h.className='sh-head';h.innerHTML='<div><h2>My list</h2><div class="sub"></div></div>';h.querySelector('.sub').textContent=list.length+' saved on this phone';body.appendChild(h);
+// ---------- my list (saved on the server, phone copy only as an offline fallback) ----------
+const LSTAT=[['new','New'],['mailed','Mailed'],['talked','Talked'],['appt','Appt set'],['listed','Listed'],['closed','Closed'],['notnow','Not now']];
+async function syncLocalLeads(){const loc=store.get('leads',[]);if(!loc.length||store.get('leadsSynced',false))return;
+  await call('/leads',{items:loc});store.set('leadsSynced',true)}
+async function saveLead(s,u){
+  const item={folio:u.FOLIO,addr:s.addr+(u.TRUE_SITE_UNIT?' #'+u.TRUE_SITE_UNIT:''),owner:[u.TRUE_OWNER1,u.TRUE_OWNER2].filter(Boolean).join(' & '),mail:mailing(u),yb:u.YEAR_BUILT,sale:u.PRICE_1,dos:u.DOS_1,lat:s.lat,lon:s.lon,saved:Date.now()};
+  try{await syncLocalLeads();const r=await call('/leads',item);toast(r.existed?'Already on your list':'Saved · '+(r.total??'')+' on your list')}
+  catch(e){const list=store.get('leads',[]);if(!list.some(x=>x.folio===u.FOLIO)){list.unshift(item);store.set('leads',list);store.set('leadsSynced',false)}
+    toast('Saved on this phone for now. It moves to your account once the server connects.')}}
+async function showList(){
+  const body=$('sheetBody');body.textContent='';S.pinned={key:'__list',units:[]};S.target=S.pinned;$('sheet').classList.add('open');
+  const h=document.createElement('div');h.className='sh-head';h.innerHTML='<div><h2>My list</h2><div class="sub">Loading…</div></div>';body.appendChild(h);
+  let list,online=true;
+  try{await syncLocalLeads();list=(await call('/leads')).leads}
+  catch(e){online=false;list=store.get('leads',[]).map(x=>({...x,status:'new',notes:''}))}
+  h.querySelector('.sub').textContent=list.length+' saved · '+(online?'backed up to your account':'on this phone only (server not reachable)');
+  // home anniversaries coming up in the next 45 days (last market sale only)
+  const t0=new Date();t0.setHours(0,0,0,0);
+  const up=list.map(x=>{const d=dos(x.dos);if(!d||!(Number(x.sale)>1000))return null;const nx=new Date(t0.getFullYear(),d.getMonth(),d.getDate());if(nx<t0)nx.setFullYear(nx.getFullYear()+1);
+    const days=Math.round((nx-t0)/864e5),yrs=nx.getFullYear()-d.getFullYear();return days<=45&&yrs>=1?{x,nx,days,yrs}:null}).filter(Boolean).sort((a,b)=>a.days-b.days);
+  if(up.length){const box=document.createElement('div');box.className='kv wide';box.style.marginBottom='10px';
+    box.innerHTML='<div class="k">Home anniversaries in the next 45 days · mail the Home anniversary card about 2 weeks ahead</div>';
+    for(const a of up){const d=document.createElement('div');d.className='v';d.style.fontSize='14px';
+      d.textContent=a.nx.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · '+title(a.x.addr)+' · '+a.yrs+' yr'+(a.yrs>1?'s':'')+(a.days<=14?' · mail now':'');box.appendChild(d)}
+    body.appendChild(box)}
   const r=document.createElement('div');r.className='roster';r.innerHTML='<div style="overflow-x:auto"><table><tbody></tbody></table></div>';
-  for(const x of list){const tr=document.createElement('tr');tr.innerHTML='<td></td><td></td>';tr.children[0].textContent=title(x.addr);tr.children[1].textContent=title(x.owner);tb(r).appendChild(tr)}
+  const lab=v=>(LSTAT.find(s=>s[0]===v)||LSTAT[0])[1];
+  for(const x of list){const tr=document.createElement('tr');tr.style.cursor='pointer';tr.innerHTML='<td></td><td></td><td></td>';
+    tr.children[0].textContent=title(x.addr);tr.children[1].textContent=title(x.owner);tr.children[2].textContent=lab(x.status);tr.children[2].style.whiteSpace='nowrap';
+    tr.onclick=()=>{const nx=tr.nextElementSibling;if(nx&&nx.classList.contains('led')){nx.remove();return}
+      const ed=document.createElement('tr');ed.className='led';const td=document.createElement('td');td.colSpan=3;ed.appendChild(td);
+      td.innerHTML='<div class="row" style="flex-wrap:wrap;gap:6px"><select class="inp" style="flex:1 1 120px"></select><button class="btn" style="flex:0 0 auto">Mailing label</button><button class="btn" style="flex:0 0 auto">Remove</button></div><textarea class="inp" rows="3" maxlength="2000" placeholder="Notes: who you talked to, what they said, next step" style="width:100%;margin-top:6px"></textarea><div class="legal"></div>';
+      const sel=td.querySelector('select'),ta=td.querySelector('textarea'),[bLab,bDel]=td.querySelectorAll('button'),msg=td.querySelector('.legal');
+      for(const [v,t] of LSTAT){const o=document.createElement('option');o.value=v;o.textContent=t;sel.appendChild(o)}sel.value=x.status||'new';ta.value=x.notes||'';
+      msg.textContent=[x.yb?'Built '+x.yb:'',Number(x.sale)>1000&&dos(x.dos)?'Last sale '+money(x.sale)+' · '+fmtDate(dos(x.dos)):'',x.mail?'Mail: '+title(x.mail):''].filter(Boolean).join(' · ');
+      if(!online){sel.disabled=ta.disabled=true;msg.textContent+=' · Connect the server to edit status and notes.'}
+      const put=async patch=>{try{await call('/leads/update',{folio:x.folio,...patch});Object.assign(x,patch);tr.children[2].textContent=lab(x.status);toast('Saved')}catch(e){toast(e.message)}};
+      sel.onchange=()=>put({status:sel.value});let nt;ta.oninput=()=>{clearTimeout(nt);nt=setTimeout(()=>put({notes:ta.value}),900)};
+      bLab.onclick=()=>copy([title(x.owner),x.mail].filter(Boolean).join('\n'));
+      let armed=false;bDel.onclick=async()=>{if(!armed){armed=true;bDel.textContent='Tap again to remove';return}
+        try{if(online)await call('/leads/delete',{folio:x.folio});store.set('leads',store.get('leads',[]).filter(y=>y.folio!==x.folio));ed.remove();tr.remove();list.splice(list.indexOf(x),1);toast('Removed')}catch(e){toast(e.message)}};
+      tr.after(ed)};
+    tb(r).appendChild(tr)}
   body.appendChild(r);
   const a=document.createElement('div');a.className='actions';a.innerHTML='<button class="btn primary" id="lCopy">Copy as spreadsheet rows</button><button class="btn" id="lBack">Back to scanning</button>';body.appendChild(a);
-  $('lCopy').onclick=()=>copy(['Address\tOwner\tMailing address\tYear built\tLast sale\tSale date\tFolio',...list.map(x=>[x.addr,x.owner,x.mail,x.yb||'',x.sale||'',x.dos||'',x.folio].join('\t'))].join('\n'));
+  $('lCopy').onclick=()=>copy(['Address\tOwner\tMailing address\tYear built\tLast sale\tSale date\tStatus\tNotes\tFolio',...list.map(x=>[x.addr,x.owner,x.mail,x.yb||'',x.sale||'',x.dos||'',lab(x.status),String(x.notes||'').replace(/\s+/g,' '),x.folio].join('\t'))].join('\n'));
   $('lBack').onclick=()=>{S.pinned=null;S.target=undefined};
-  $('sheet').classList.add('open');
 }
 const tb=r=>r.querySelector('tbody');
 

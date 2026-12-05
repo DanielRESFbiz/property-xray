@@ -1,70 +1,103 @@
-// 4x6 postcards for Lob. Artboard 6.25in x 4.25in (0.125in bleed each side) = 1875x1275 px at 300dpi.
-// Art comes from Daniel's Canva designs (RESF brand kit), exported as PNG into the public
-// Supabase Storage bucket "cards". The front is the Canva art as-is. The back is the Canva art
-// with the personal message printed into the open panel on the left.
-// Lob prints the recipient address + postage in the bottom-right 3.2835in x 2.375in, and all
-// Canva backs keep everything right of 2.8in clear, so nothing of ours goes there.
-// Copy rules: FREC (licensee + brokerage name beside contact info), RESF disclaimer (on the art),
-// no guarantees, no Fair Housing "unacceptable words". Keep the Lob key in test mode until
-// RESF Marketing approves the proofs.
+// 4x6 postcards for Lob, built to the RESF Brand Style Guide.
+// Artboard 6.25in x 4.25in (0.125in bleed each side). Every card features the property Daniel
+// snapped on his phone, in color, on the front (the guide: property photos in color, people in
+// high-contrast black & white).
+// Brand rules applied:
+//  - Colors: Primary Green #BED62F, Secondary Green #8CC63E, RESF Grey #585A5C, black, white.
+//  - Type: DIN 1451 Engschrift (headlines), Helvetica Neue LT 57 Cn (body), Arial Narrow (legal).
+//    Lob renders HTML on its own servers, so the licensed faces are stood in by Google Fonts:
+//    Barlow Condensed (DIN), Roboto Condensed (Helvetica Neue Cn), Archivo Narrow (Arial Narrow).
+//    Swap the FONTS line if RESF Marketing supplies webfont files.
+//  - Logo: official full-color artwork on white, never redrawn, with at least half the symbol's
+//    height of clear space on every side. The RESF logo is larger than Daniel's name.
+//  - Campaign slogan with the ® mark (Find Your Spot®).
+//  - Personal marketing (no property offered for sale): "© YEAR Real Estate Sales Force, Inc.
+//    Equal Housing Opportunity." with the EHO logo. FREC: licensee name + license number, and the
+//    brokerage name right beside the contact info.
+//  - Copy: educational offers only, no guarantees, no Fair Housing "unacceptable words".
+// Lob prints the address block + postage in the bottom-right 3.2835in x 2.375in of the back, so
+// the back keeps everything right of 2.6in and below 1.6in empty (the zone sits 0.275in from the
+// right edge and 0.25in from the bottom, so its left edge is at 2.69in).
+// Lob caps inline HTML at 10,000 characters per side: keep the markup compact.
 
 const esc = (s: string) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
-const ART = "https://jnawdchwqtrkuttybcgn.supabase.co/storage/v1/object/public/cards/";
-const ART_VERSION = "2"; // bump after re-exporting art from Canva so Lob doesn't use a cached copy
+// Brand artwork is served from the app's GitHub Pages site (repo folder cards/).
+export const ASSETS = "https://danielresfbiz.github.io/property-xray/cards/";
+const ART_VERSION = "3"; // bump when an asset file changes so Lob doesn't use a cached copy
+const YEAR = new Date().getFullYear();
 
-// Canva source designs (print-size copies):
-//   coach    https://www.canva.com/d/-hY-1owRyimrxs2  (DAHcWbJKGy0)
-//   biz      https://www.canva.com/d/-tmM-KnkxhsuM71  (DAHcWY3m9WI)
-//   neighbor https://www.canva.com/d/pYXj9pord0tNwrw  (DAHcWUweO_8)
 export const TEMPLATES = {
-  coach: { label: "Homeowner · Find Your Spot (COACH)", ink: "#141414" },
-  biz: { label: "Owner/investor · Know your number (BIZ)", ink: "#ffffff" },
-  neighbor: { label: "Neighbor intro · Mayor of Westchester (COACH)", ink: "#ffffff" },
+  coach: { label: "Homeowner · Find Your Spot® (COACH)" },
+  neighbor: { label: "Neighbor intro · Mayor of Westchester (COACH)" },
+  biz: { label: "Owner/investor · Know your number (BIZ)" },
 } as const;
 type Key = keyof typeof TEMPLATES;
 
-type Vars = { firstName: string; propertyAddress: string; note: string; photoUrl?: string };
-
-// Where the owner's property photo goes on each front (inches, 6.25x4.25 artboard incl. bleed).
-// coach/biz: replaces the B&W stock photo panel on the right, full bleed, faded into the dark
-// left side. neighbor: Daniel's headshot owns the right side, so the photo is a tilted snapshot inset.
-// Guide: property photos in color, people in B&W, so the photo stays in color.
-const PHOTO_CSS: Record<Key, string> = {
-  // coach's stock house bleeds left of the panel, so two shade strips (above and below the green
-  // CTA bar) fade that leftover into the dark background without touching the text or the bar.
-  coach: `.ph{position:absolute;left:3.2in;top:0;right:0;bottom:0;background-size:cover;background-position:center}
-.ph:before{content:"";position:absolute;left:0;top:0;bottom:0;width:.45in;background:linear-gradient(90deg,#161616,rgba(22,22,22,0))}
-.sh{position:absolute;left:2.7in;width:.55in;background:linear-gradient(90deg,rgba(22,22,22,0),#161616 45%)}`,
-  biz: `.ph{position:absolute;left:3.333in;top:0;right:0;bottom:0;background-size:cover;background-position:center}
-.ph:before{content:"";position:absolute;left:0;top:0;bottom:0;width:.45in;background:linear-gradient(90deg,#1a1a1a,rgba(26,26,26,0))}`,
-  neighbor: `.ph{position:absolute;right:.32in;bottom:.3in;width:2.05in;height:1.45in;background-size:cover;background-position:center;border:.06in solid #fff;box-shadow:0 .03in .12in rgba(0,0,0,.55);transform:rotate(-3deg)}`,
+// Front copy per design. h1/h2 are the two headline lines (h2 prints in green).
+const FRONT: Record<Key, { kicker: string; h1: string; h2: string; sub: string; word: string; pt?: number }> = {
+  coach: { kicker: "Westchester · South Miami · Pinecrest", h1: "Find your", h2: "Spot<sup>®</sup>", sub: "Thinking about your next move? Get a free, no-pressure game plan built around your home and your timing.", word: "COACH" },
+  neighbor: { kicker: "Hey neighbor", h1: "Mayor of", h2: "Westchester", pt: 31, sub: "Your local coach for every move in the neighborhood. Questions about your home? Just text me.", word: "COACH" },
+  biz: { kicker: `<span style="text-transform:none">RESFbiz</span> · Commercial &amp; Business`, h1: "Know your", h2: "Number", sub: "Selling, buying or leasing? Get a confidential, no-cost game plan for your property or business.", word: "BIZ" },
 };
+
+const FONTS = `<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Roboto+Condensed:wght@400;700&family=Archivo+Narrow&display=block" rel="stylesheet">`;
+const BASE = `*{box-sizing:border-box;margin:0;padding:0}html,body{width:6.25in;height:4.25in;overflow:hidden;background:#fff}
+body{position:relative;font-family:"Roboto Condensed","Helvetica Neue",Arial,sans-serif;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.d{font-family:"Barlow Condensed","DIN Condensed","Arial Narrow",sans-serif;text-transform:uppercase}
+.logo{position:absolute;left:.4in;top:.38in;width:1.3in}
+.cta{position:absolute;background:#BED62F;color:#000;font-weight:700;letter-spacing:.02in;white-space:nowrap}`;
+const HEAD = `<meta charset="utf-8">${FONTS}`;
+const LOGO = `<img class="logo" src="${ASSETS}resf-logo.png?v=${ART_VERSION}" alt="RESF Real Estate">`;
+
 const safeUrl = (u: string) => /^https:\/\/jnawdchwqtrkuttybcgn\.supabase\.co\/storage\/v1\/object\/sign\/photos\//.test(u) ? u : "";
 
-const HEAD = `<meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap" rel="stylesheet">
-<style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:6.25in;height:4.25in;overflow:hidden}
-body{position:relative;font-family:"Open Sans","Helvetica Neue",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.art{position:absolute;left:0;top:0;width:6.25in;height:4.25in}</style>`;
-
 function front(key: Key, photo = "") {
-  const ph = safeUrl(photo);
-  const extra = ph ? `<style>${PHOTO_CSS[key]}</style>` : "";
-  const shade = key === "coach" ? `<div class="sh" style="top:0;height:2.7in"></div><div class="sh" style="top:3.2in;bottom:0"></div>` : "";
-  const div = ph ? `${shade}<div class="ph" style="background-image:url('${esc(ph)}')"></div>` : "";
-  return `<html><head>${HEAD}${extra}</head><body><img class="art" src="${ART}${key}-front.png?v=${ART_VERSION}">${div}</body></html>`;
+  const f = FRONT[key], ph = safeUrl(photo);
+  const pic = ph
+    ? `<div class="ph" style="background-image:url('${esc(ph)}')"></div>`
+    : `<div class="ph none d">Your property photo<br>goes here</div>`;
+  return `<html><head>${HEAD}<style>${BASE}
+.ph{position:absolute;left:2.95in;top:0;right:0;bottom:0;background:#585A5C center/cover no-repeat}
+.ph.none{display:flex;align-items:center;justify-content:center;text-align:center;color:#fff;font-size:16pt;letter-spacing:.02in}
+.bar{position:absolute;left:2.89in;top:0;bottom:0;width:.06in;background:#BED62F}
+.k{position:absolute;left:.4in;top:1.16in;width:2.4in;font-size:8.5pt;font-weight:600;letter-spacing:.012in;color:#585A5C;white-space:nowrap}
+.h{position:absolute;left:.4in;top:1.36in;width:2.4in;font-size:38pt;font-weight:700;line-height:.9;color:#585A5C}
+.h b{display:block;color:#8CC63E}.h sup{font-size:.4em;vertical-align:top;line-height:1.6}
+.s{position:absolute;left:.4in;top:2.5in;width:2.3in;font-size:9.5pt;line-height:1.25}
+.cta{left:0;width:2.89in;top:3.27in;height:.42in;padding-left:.4in;font-size:12.5pt;letter-spacing:.008in;line-height:.42in}
+.n{position:absolute;left:.4in;top:3.78in;font-size:7.5pt;color:#585A5C}
+</style></head><body>${pic}<div class="bar"></div>${LOGO}
+<div class="k d">${f.kicker}</div><div class="h d"${f.pt ? ` style="font-size:${f.pt}pt"` : ""}>${f.h1}<b>${f.h2}</b></div>
+<div class="s">${f.sub}</div><div class="cta d">Text ${f.word} to (305) 999-5885</div>
+<div class="n">Daniel Barnard, Realtor® · RESF Real Estate</div></body></html>`;
 }
 
-// Message panel: x 0.32in..2.76in, y 1.2in..2.46in (between the logo and the CTA bar on every back).
+// Equal Housing Opportunity logo (standard house + equal sign), drawn in RESF Grey.
+const EHO = `<svg class="eho" viewBox="0 0 40 44"><path d="M20 2 2 15v5h4v18h28V20h4v-5z" fill="#585A5C"/><path d="M12 22h16v4H12zm0 7h16v4H12z" fill="#fff"/></svg>`;
+
 function back(key: Key, greeting: string, body: string) {
-  const ink = TEMPLATES[key].ink;
-  return `<html><head>${HEAD}<style>
-.msg{position:absolute;left:.32in;top:1.19in;width:2.44in;height:1.3in;overflow:hidden;color:${ink};font-size:7.1pt;line-height:1.24}
-.msg .g{font-weight:700;font-size:8.4pt;margin-bottom:.04in}
-.msg p{margin-bottom:.045in}
-.msg p.h{font-weight:700;${key === "coach" ? "border-left:.03in solid #8CC63E;padding-left:.05in" : "color:#BED62F"}}
-</style></head><body><img class="art" src="${ART}${key}-back.png?v=${ART_VERSION}">
-<div class="msg"><div class="g">${greeting}</div>${body}</div></body></html>`;
+  const f = FRONT[key];
+  return `<html><head>${HEAD}<style>${BASE}
+.logo{left:.32in;top:.32in;width:1.1in}
+.tag{position:absolute;right:.42in;top:.4in;font-size:14pt;font-weight:700;color:#8CC63E}.tag sup{font-size:.5em;vertical-align:top}
+.rule{position:absolute;left:2.75in;top:.36in;height:1.1in;width:.012in;background:#d9d9d9}
+.m{position:absolute;left:.32in;top:.98in;width:2.28in;height:1.76in;overflow:hidden;font-size:8pt;line-height:1.22}
+.m .g{font-size:12pt;font-weight:700;color:#585A5C;margin-bottom:.03in}
+.m p{margin-bottom:.05in}.m p.h{font-weight:700;border-left:.035in solid #8CC63E;padding-left:.06in}
+.cta{left:.32in;top:2.8in;width:2.28in;height:.28in;padding:0 .08in;font-size:9.6pt;letter-spacing:.006in;line-height:.28in}
+.me{position:absolute;left:.32in;top:3.16in;width:.5in;height:.5in;border-radius:50%;object-fit:cover}
+.id{position:absolute;left:.9in;top:3.17in;width:1.72in;font-size:6.4pt;line-height:1.3;color:#000}
+.id .nm{font-size:10pt;font-weight:700;color:#585A5C;line-height:1}
+.lg{position:absolute;left:.32in;top:3.72in;width:2.02in;font:4.9pt/1.22 "Archivo Narrow","Arial Narrow",Arial,sans-serif;color:#585A5C}
+.eho{position:absolute;left:2.39in;top:3.74in;width:.2in}
+</style></head><body>${LOGO}<div class="tag d">Find your spot<sup>®</sup></div><div class="rule"></div>
+<div class="m"><div class="g d">${greeting}</div>${body}</div>
+<div class="cta d">Text ${f.word} to (305) 999-5885</div>
+<img class="me" src="${ASSETS}daniel-bw.jpg?v=${ART_VERSION}" alt="">
+<div class="id"><div class="nm d">Daniel Barnard</div>Realtor® SL3648091 · RESF Real Estate${key === "biz" ? " · RESFbiz" : ""}<br>Text (305) 999-5885 · daniel@resf.com</div>
+<div class="lg">RESF Real Estate (Real Estate Sales Force, Inc.), 814 Ponce de Leon Blvd, Suite 503, Coral Gables, FL 33134. © ${YEAR} Real Estate Sales Force, Inc. Equal Housing Opportunity. If your property is currently listed with a broker, please disregard; this is not a solicitation of that listing.</div>${EHO}
+</body></html>`;
 }
 
 // Hooks: the offer line on the back. {place} becomes the mentioned address, or a generic phrase.
@@ -82,7 +115,7 @@ const VAR_RE: Record<string, RegExp> = {
 };
 export const HOOKS: Record<string, Hook> = {
   justsold: { label: "Just sold near you", for: ["coach", "neighbor"], place: "your home", needs: ["near", "soldMonth", "soldPrice"],
-    text: "A home {near} sold in {soldMonth} for {soldPrice}. Curious what that means for yours? Text COACH and I'll show you the numbers." },
+    text: "A home {near} sold in {soldMonth} for {soldPrice} (county records). Curious what that means for yours? Text COACH and I'll show you the numbers." },
   birthday: { label: "Home anniversary", for: ["coach", "neighbor"], place: "your home", needs: ["years", "boughtMonth"],
     text: "Happy {years}-year home-iversary! You've owned your home since {boughtMonth}. Text COACH for a free update on what it's worth today." },
   market: { label: "Sale + rent value report", for: ["coach", "neighbor"], place: "your home",
@@ -110,6 +143,7 @@ export const HOOKS: Record<string, Hook> = {
 };
 const DEFAULT_HOOK: Record<Key, string> = { coach: "market", neighbor: "market", biz: "bizvalue" };
 
+type Vars = { firstName: string; propertyAddress: string; note: string; photoUrl?: string };
 export function renderPostcard(key: string, v: Vars & { hook?: string; hookVars?: Record<string, unknown> }): { front: string; back: string } {
   const k: Key = key in TEMPLATES ? (key as Key) : "coach";
   const first = esc(v.firstName.trim());

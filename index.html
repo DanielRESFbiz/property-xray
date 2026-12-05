@@ -579,7 +579,7 @@ async function showPostcard(s,u){
         <img id="pcThumb" alt="Property photo" style="display:none;height:44px;width:60px;object-fit:cover;border-radius:4px">
         <button class="btn" id="pcPhotoX" style="display:none;flex:0 0 auto">Remove</button>
       </div>
-      <div class="legal" id="pcPhotoMsg" style="margin-top:4px">Shoot from the street. Keep people, faces and license plates out of frame.</div></div>
+      <div class="legal" id="pcPhotoMsg" style="margin-top:4px">Required: every card features your photo of this property. Shoot from the street; keep people, faces and license plates out of frame.</div></div>
   </div>
   <div class="pc"><iframe id="pcF" title="Postcard front" sandbox=""></iframe></div>
   <div class="pc" style="margin-top:8px"><iframe id="pcB" title="Postcard back" sandbox=""></iframe></div>
@@ -623,23 +623,24 @@ const o=document.createElement('option');o.value=h.id;o.textContent=h.label;hook
     hookInfo.justsold='Using the '+fmtDate(dos(x.DOS_1))+' sale at '+title(x.TRUE_SITE_ADDR_NO_UNIT)+(x.TRUE_SITE_UNIT?' #'+x.TRUE_SITE_UNIT:'')+' ('+money(x.PRICE_1)+'). The card shows the street, month and price, not the neighbor\'s address. County records can lag a few months.';
     const was=hookSel.value;fillHooks();if(hookSel.value!==was)preview()}catch(e){}})();
 
-  let photoPath='';
+  let photoPath='',onReady=()=>{};
   const vars=()=>({template:sel.value,hook:hookSel.value||undefined,hookVars,firstName:$('pcFirst').value,propertyAddress:$('pcAddr').value,note:$('pcNote').value,photo:photoPath||undefined});
   const onPhoto=async(ev)=>{const f=ev.target.files&&ev.target.files[0];ev.target.value='';if(!f)return;
     const msg=$('pcPhotoMsg');msg.textContent='Uploading photo…';
     try{const data=await shrinkPhoto(f);$('pcThumb').src=data;$('pcThumb').style.display='';
       const r=await call('/photo',{folio:u.FOLIO,data});photoPath=r.path;$('pcPhotoX').style.display='';
-      msg.textContent='Photo added to the front of the card.';preview()}
+      msg.textContent='Photo added to the front of the card.';onReady();preview()}
     catch(e){msg.textContent='Photo didn’t upload: '+e.message}};
   $('pcCam').addEventListener('change',onPhoto);$('pcLib').addEventListener('change',onPhoto);
-  $('pcPhotoX').onclick=()=>{photoPath='';$('pcThumb').style.display='none';$('pcPhotoX').style.display='none';$('pcPhotoMsg').textContent='Photo removed.';preview()};
+  $('pcPhotoX').onclick=()=>{photoPath='';$('pcThumb').style.display='none';$('pcPhotoX').style.display='none';$('pcPhotoMsg').textContent='Photo removed. Every card needs your photo of the property.';onReady();preview()};
   let tmr;const preview=async()=>{try{const r=await call('/postcard',{...vars(),preview:true});$('pcF').srcdoc=r.front;$('pcB').srcdoc=r.back;fit()}catch(e){$('pcMsg').textContent=e.message}};
   for(const id of ['pcTpl','pcHook','pcFirst','pcAddr','pcNote'])$(id).addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(preview,400)});
   addEventListener('resize',fit);await preview();
   const btn=$('pcSend');
   if(!st.postcards){btn.textContent='Postcards not switched on yet';$('pcMsg').textContent='Add a Lob key in Supabase to turn this on.';return}
-  const test=st.lob_mode==='test';btn.disabled=false;
-  btn.textContent=test?'Send test card (free, nothing mails)':'Mail it · about $0.91';
+  const test=st.lob_mode==='test';
+  const ready=()=>{btn.disabled=!photoPath;btn.textContent=!photoPath?'Snap the property to send':test?'Send test card (free, nothing mails)':'Mail it · about $0.91'};
+  ready();onReady=ready;
   let armed=false;
   btn.onclick=async()=>{
     if(!test&&!armed){armed=true;btn.textContent='Tap again to mail to '+to.name.split(' ')[0];return}
@@ -648,7 +649,7 @@ const o=document.createElement('option');o.value=h.id;o.textContent=h.label;hook
       btn.textContent=r.test_mode?'Test card created':'Mailed ✓';
       $('pcMsg').textContent=(r.test_mode?'Test mode: Lob rendered it but nothing was printed or charged. ':'In the mail. ')+(r.expected_delivery?'Expected delivery '+r.expected_delivery+'. ':'')+'Logged as '+r.id+'.';
       toast(r.test_mode?'Test postcard created':'Postcard mailed');
-    }catch(e){btn.disabled=false;armed=false;btn.textContent=test?'Send test card (free, nothing mails)':'Mail it · about $0.91';$('pcMsg').textContent=e.message}
+    }catch(e){armed=false;ready();$('pcMsg').textContent=e.message}
   };
 }
 
@@ -677,7 +678,7 @@ async function showList(){
     for(const a of up){const d=document.createElement('div');d.className='v';d.style.fontSize='14px';
       d.textContent=a.nx.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · '+title(a.x.addr)+' · '+a.yrs+' yr'+(a.yrs>1?'s':'')+(a.days<=14?' · mail now':'');box.appendChild(d)}
     body.appendChild(box)}
-  const top=document.createElement('div');top.className='actions';top.innerHTML='<button class="btn primary" id="lFarm">Build a farm list</button><button class="btn primary" id="lMail">Mail postcards</button>';body.appendChild(top);
+  const top=document.createElement('div');top.className='actions';top.innerHTML='<button class="btn primary" id="lFarm">Build a farm list</button>';body.appendChild(top);
   const fb=document.createElement('div');fb.className='row';fb.style.cssText='gap:8px;margin:4px 0 2px';fb.innerHTML='<select class="inp" id="lTag" aria-label="List"></select><select class="inp" id="lStat" aria-label="Status"></select>';body.appendChild(fb);
   const tags=[...new Set(list.map(x=>x.tag||''))].sort();
   const addOpt=(sl,v,t)=>{const o=document.createElement('option');o.value=v;o.textContent=t;sl.appendChild(o)};
@@ -689,11 +690,9 @@ async function showList(){
   for(const [v,t] of LSTAT)addOpt($('lStat'),v,t);$('lStat').value=F.status||'';
   const shown=()=>list.filter(x=>($('lTag').value==='*'||(x.tag||'')===$('lTag').value)&&(!$('lStat').value||(x.status||'new')===$('lStat').value));
   const applyF=()=>{S.listFilter={tag:$('lTag').value,status:$('lStat').value};const keep=new Set(shown());
-    for(const tr of tb(r).querySelectorAll('tr')){if(tr.classList.contains('led')){tr.remove();continue}tr.style.display=keep.has(tr._x)?'':'none'}
-    $('lMail').textContent='Mail postcards ('+keep.size+')'};
+    for(const tr of tb(r).querySelectorAll('tr')){if(tr.classList.contains('led')){tr.remove();continue}tr.style.display=keep.has(tr._x)?'':'none'}};
   $('lTag').onchange=$('lStat').onchange=applyF;
   $('lFarm').onclick=()=>{if(!online){toast('Connect the server first: ⋯ › App PIN');return}showFarm()};
-  $('lMail').onclick=()=>{if(!online){toast('Connect the server first: ⋯ › App PIN');return}const l=shown();if(!l.length){toast('Nothing in this view');return}showBulkMail(l)};
   for(const x of list){const tr=document.createElement('tr');tr.style.cursor='pointer';tr._x=x;tr.innerHTML='<td></td><td></td><td></td>';
     tr.children[0].textContent=title(x.addr);tr.children[1].textContent=title(x.owner);tr.children[2].textContent=lab(x.status);tr.children[2].style.whiteSpace='nowrap';
     tr.onclick=()=>{const nx=tr.nextElementSibling;if(nx&&nx.classList.contains('led')){nx.remove();return}
@@ -718,14 +717,6 @@ async function showList(){
 const tb=r=>r.querySelector('tbody');
 
 // ---------- farm lists + bulk postcards ----------
-// County records for a set of folios (fresh owner + mailing address at send time).
-async function byFolios(folios){const out=new Map();
-  for(let i=0;i<folios.length;i+=50){const part=folios.slice(i,i+50).map(f=>"'"+String(f).replace(/\D/g,'')+"'").join(',');
-    const p=new URLSearchParams({where:'FOLIO IN ('+part+')',outFields:FIELDS,returnGeometry:'false',f:'json'});const url=SERVICE+'?'+p;
-    let j;try{j=await (await fetch(url)).json()}catch(e){j=await jsonp(url)}
-    if(j.error)throw new Error(j.error.message||'County service error');
-    for(const f of j.features||[]){const a=f.attributes||{};if(a.FOLIO)out.set(String(a.FOLIO),a)}}
-  return out}
 // Find a street address in the county roll and return its centroid.
 async function findAddress(q){const a=String(q).toUpperCase().replace(/[^A-Z0-9 ]/g,' ').replace(/\s+/g,' ').trim();if(!a)throw new Error('Type a street address');
   const p=new URLSearchParams({where:`TRUE_SITE_ADDR_NO_UNIT LIKE '${a}%'`,outFields:'FOLIO,TRUE_SITE_ADDR_NO_UNIT',returnCentroid:'true',returnGeometry:'false',outSR:'4326',resultRecordCount:'1',f:'json'});
@@ -785,91 +776,6 @@ async function showFarm(){
         catch(e){b.disabled=false;b.textContent='Add '+keep.length+' to My list';toast(e.message)}};
     }catch(e){out.innerHTML='';const d=document.createElement('div');d.className='empty';d.textContent=e.message;out.appendChild(d)}};
 }
-
-// County-record hook data for one property: home anniversary + most recent nearby sale.
-// Nearby sales are fetched once per ~110 m cell and shared by every card in that cell.
-async function hookDataFor(lead,u,cells){const v={};const mon=d=>d.toLocaleDateString('en-US',{month:'short',year:'numeric'});
-  const b=dos(u.DOS_1);if(b&&u.PRICE_1>1000){const y=Math.floor((Date.now()-b)/31557600000);if(y>=1){v.years=String(y);v.boughtMonth=mon(b)}}
-  if(lead.lat==null)return v;
-  const key=(+lead.lat).toFixed(3)+','+(+lead.lon).toFixed(3);
-  if(!cells.has(key))cells.set(key,query(+(+lead.lat).toFixed(3),+(+lead.lon).toFixed(3),650).catch(()=>[]));
-  const feats=await cells.get(key);const cut=Date.now()-365*864e5,street=x=>String(x||'').trim().replace(/^\d+[A-Z]?\s+/,'').toUpperCase(),mine=street(u.TRUE_SITE_ADDR_NO_UNIT);
-  const sales=feats.filter(f=>{const a=f.attributes||{},c=f.centroid;return c&&a.FOLIO!==u.FOLIO&&a.PRICE_1>1000&&dos(a.DOS_1)&&dos(a.DOS_1)>=cut&&!/VACANT|COMMERCIAL|OFFICE|STORE|INDUSTRIAL/i.test(a.DOR_DESC||'')&&dist(+lead.lat,+lead.lon,c.y,c.x)<=500}).map(f=>f.attributes);
-  if(sales.length){sales.sort((a,b)=>(street(b.TRUE_SITE_ADDR_NO_UNIT)===mine)-(street(a.TRUE_SITE_ADDR_NO_UNIT)===mine)||String(b.DOS_1).localeCompare(String(a.DOS_1)));
-    const x=sales[0],same=mine&&street(x.TRUE_SITE_ADDR_NO_UNIT)===mine;
-    v.near=same?'on '+title(mine).replace(/[^A-Za-z0-9 .'-]/g,'').slice(0,40):'near you';v.soldMonth=mon(dos(x.DOS_1));v.soldPrice=money(x.PRICE_1)}
-  return v}
-function toAddr(u){const country=(u.TRUE_MAILING_COUNTRY||'USA').trim().toUpperCase();if(country&&country!=='USA'&&country!=='US')return null;
-  const to={name:title(u.TRUE_OWNER1||'').slice(0,40),line1:title(u.TRUE_MAILING_ADDR1),line2:title(u.TRUE_MAILING_ADDR2||''),city:title(u.TRUE_MAILING_CITY),state:String(u.TRUE_MAILING_STATE||'').trim().toUpperCase(),zip:String(u.TRUE_MAILING_ZIP_CODE||'').trim().slice(0,5)};
-  return to.name&&to.line1&&to.city&&to.state&&to.zip?to:null}
-
-async function showBulkMail(leads){
-  const main=sheetPage('Mail postcards to this list','One design and hook, personalized per owner',showList);
-  main.innerHTML='<div class="empty">Checking the server…</div>';
-  let st;try{st=await call('/status')}catch(e){main.innerHTML='';const d=document.createElement('div');d.className='empty';d.textContent=e.message+' Open ⋯ and enter your App PIN.';main.appendChild(d);return}
-  const days=st.repeat_days||30,recentCut=Date.now()-days*864e5,skip={dnm:0,notnow:0,recent:0};
-  const go=leads.filter(x=>{if(x.status==='dnm'){skip.dnm++;return false}if(x.status==='notnow'){skip.notnow++;return false}
-    if(x.last_mailed&&new Date(x.last_mailed).getTime()>recentCut){skip.recent++;return false}return true});
-  const test=st.lob_mode==='test',left=Math.max(0,(st.daily_cap||150)-(st.sent_today||0));
-  main.innerHTML=`<div class="grid">
-    <div class="kv wide"><div class="k">Recipients</div><div class="v" id="bmN"></div><div class="legal" id="bmSkip" style="margin-top:4px"></div></div>
-    <div class="kv wide"><label class="k" for="bmTpl">Design</label><select id="bmTpl" class="inp" style="margin-top:4px"></select></div>
-    <div class="kv wide"><label class="k" for="bmHook">Hook (the offer on the back)</label><select id="bmHook" class="inp" style="margin-top:4px"></select><div class="legal" id="bmHookInfo" style="margin-top:4px"></div></div>
-    <div class="kv wide"><label class="k" for="bmNote">Personal line, same on every card (optional)</label><input id="bmNote" class="inp" style="margin-top:4px" maxlength="90" placeholder="e.g. Happy holidays from your neighbor!"></div>
-  </div>
-  <div class="legal" style="margin:0 0 6px">Preview uses the first owner on the list. Each card gets its own owner name, street address and county numbers.</div>
-  <div class="pc"><iframe id="bmF" title="Postcard front" sandbox=""></iframe></div>
-  <div class="pc" style="margin-top:8px"><iframe id="bmB" title="Postcard back" sandbox=""></iframe></div>
-  <div class="actions" style="margin-top:10px"><button class="btn primary" id="bmSend" disabled>Loading…</button></div>
-  <div class="legal" id="bmMsg" style="font-size:13px"></div><div id="bmLog"></div>`;
-  $('bmN').textContent=go.length+' owner'+(go.length===1?'':'s')+(test?' · test mode, free':' · about $'+(go.length*0.91).toFixed(2));
-  $('bmSkip').textContent=[skip.dnm&&skip.dnm+' marked Do not mail',skip.notnow&&skip.notnow+' marked Not now',skip.recent&&skip.recent+' already mailed in the last '+days+' days'].filter(Boolean).join(' · ')+(skip.dnm+skip.notnow+skip.recent?' (skipped)':'')+(!test?(skip.dnm+skip.notnow+skip.recent?' · ':'')+left+' of today\'s '+(st.daily_cap||150)+'-card limit left':'');
-  const sel=$('bmTpl');for(const [k,v] of Object.entries(st.templates||{})){const o=document.createElement('option');o.value=k;o.textContent=v;sel.appendChild(o)}
-  const hookSel=$('bmHook'),hooks=st.hooks||[];
-  const INFO={justsold:'Uses the latest sale within about 500 m of each home. Cards with no sale nearby in the last year get the Sale + rent value report hook instead.',birthday:'Uses each owner\'s purchase date. Owners with no market sale on record get the Sale + rent value report hook instead.'};
-  const fillHooks=()=>{const prev=store.get('bhook_'+sel.value,'');hookSel.textContent='';for(const h of hooks.filter(h=>h.for.includes(sel.value))){const o=document.createElement('option');o.value=h.id;o.textContent=h.label;hookSel.appendChild(o)}
-    if(prev&&[...hookSel.options].some(o=>o.value===prev))hookSel.value=prev;$('bmHookInfo').textContent=INFO[hookSel.value]||''};
-  fillHooks();
-  if(!go.length){$('bmSend').textContent='Nobody to mail';return}
-  // county records for everyone, fetched once
-  $('bmMsg').textContent='Pulling current owners and mailing addresses from the county…';
-  let recs;try{recs=await byFolios(go.map(x=>x.folio))}catch(e){$('bmMsg').textContent=e.message;return}
-  $('bmMsg').textContent='';
-  const cells=new Map();const first=go.find(x=>recs.get(String(x.folio)))||go[0],fu=recs.get(String(first.folio))||{};
-  const fit=()=>{for(const id of ['bmF','bmB']){const f=$(id);if(f)f.style.transform='scale('+(f.parentElement.clientWidth/600)+')'}};
-  const cardFor=async(x,u)=>({template:sel.value,hook:hookSel.value||undefined,hookVars:await hookDataFor(x,u,cells),firstName:firstNameOf(u.TRUE_OWNER1),propertyAddress:title(u.TRUE_SITE_ADDR_NO_UNIT)+(u.TRUE_SITE_UNIT?' #'+u.TRUE_SITE_UNIT:''),note:$('bmNote').value});
-  let tmr;const preview=async()=>{try{const r=await call('/postcard',{...(await cardFor(first,fu)),preview:true});$('bmF').srcdoc=r.front;$('bmB').srcdoc=r.back;fit()}catch(e){$('bmMsg').textContent=e.message}};
-  sel.addEventListener('change',()=>{fillHooks();preview()});hookSel.addEventListener('change',()=>{store.set('bhook_'+sel.value,hookSel.value);$('bmHookInfo').textContent=INFO[hookSel.value]||'';preview()});
-  $('bmNote').addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(preview,400)});addEventListener('resize',fit);await preview();
-  const btn=$('bmSend');
-  if(!st.postcards){btn.textContent='Postcards not switched on yet';$('bmMsg').textContent='Add a Lob key in Supabase to turn this on.';return}
-  const n=test?go.length:Math.min(go.length,left);
-  const label=()=>test?'Send '+n+' test cards (free, nothing mails)':'Mail '+n+' postcards · about $'+(n*0.91).toFixed(2);
-  if(!n){btn.textContent='Daily limit reached';$('bmMsg').textContent='The live-card limit resets at 7 PM Miami time.';return}
-  btn.disabled=false;btn.textContent=label();
-  if(!test&&n<go.length)$('bmMsg').textContent='Only the first '+n+' go out today because of the daily limit. Run it again tomorrow for the rest; anyone already mailed is skipped automatically.';
-  let armed=false,stop=false;
-  btn.onclick=async()=>{
-    if(btn.dataset.running){stop=true;btn.textContent='Stopping…';return}
-    if(!test&&!armed){armed=true;btn.textContent='Tap again to confirm · '+n+' cards';return}
-    btn.dataset.running='1';btn.textContent='Stop';sel.disabled=hookSel.disabled=$('bmNote').disabled=true;
-    const res={sent:0,skipped:[],failed:[]};const queue=go.slice(0,n),total=queue.length;let done=0;
-    const msg=$('bmMsg');const upd=()=>{msg.textContent=(test?'Test cards: ':'Mailed: ')+res.sent+' · skipped '+res.skipped.length+' · failed '+res.failed.length+' · '+done+' of '+total+' done'};
-    const worker=async()=>{while(queue.length&&!stop){const x=queue.shift();const u=recs.get(String(x.folio));
-      try{if(!u){res.skipped.push([x.addr,'not found in county records']);continue}
-        const to=toAddr(u);if(!to){res.skipped.push([x.addr,'mailing address abroad or incomplete']);continue}
-        await call('/postcard',{...(await cardFor(x,u)),folio:String(x.folio),to});res.sent++;if(!test){x.status=x.status==='new'?'mailed':x.status;x.last_mailed=new Date().toISOString()}}
-      catch(e){if(/Daily limit/.test(e.message)){stop=true;res.failed.push([x.addr,e.message])}else if(/Already mailed|Do not mail/.test(e.message))res.skipped.push([x.addr,e.message]);else res.failed.push([x.addr,e.message])}
-      finally{done++;upd()}}};
-    upd();await Promise.all([worker(),worker(),worker()]);
-    delete btn.dataset.running;btn.disabled=true;btn.textContent=stop?'Stopped':(test?'Test run done':'All mailed ✓');
-    toast((test?'Test cards: ':'Mailed ')+res.sent);
-    const log=$('bmLog');log.textContent='';const rows=[...res.failed.map(r=>['Failed',...r]),...res.skipped.map(r=>['Skipped',...r])];
-    if(rows.length){const r=document.createElement('div');r.className='roster';r.innerHTML='<div style="overflow-x:auto"><table><tbody></tbody></table></div>';
-      for(const [k,a,m] of rows){const tr=document.createElement('tr');tr.innerHTML='<td></td><td></td><td></td>';tr.children[0].textContent=k;tr.children[1].textContent=title(a);tr.children[2].textContent=m;tb(r).appendChild(tr)}log.appendChild(r)}
-  };
-}
-
 
 // ---------- utils ----------
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)}

@@ -3,7 +3,7 @@
 //   GET  /xray/status     -> which services are configured, Lob test vs live
 //   POST /xray/skiptrace  -> owner phones / emails for one property (cached per folio)
 //   POST /xray/photo      -> store a property photo (private bucket) for a postcard front
-//   POST /xray/postcard   -> preview or mail one postcard through Lob (skips Do-not-mail owners,
+//   POST /xray/postcard   -> preview or mail one postcard through Lob (needs Daniel's photo; skips Do-not-mail owners,
 //                            repeats inside 30 days, and stops at MAX_LIVE_PER_DAY live cards)
 //   GET  /xray/leads      -> Daniel's saved properties ("My list")
 //   POST /xray/leads      -> save one or more (existing rows keep their status and notes)
@@ -210,6 +210,8 @@ async function postcard(req: Request) {
   const { front, back } = renderPostcard(b.template, { firstName: b.firstName ?? "", propertyAddress: b.propertyAddress ?? "", note: b.note ?? "", photoUrl: photo, hook: b.hook, hookVars: b.hookVars && typeof b.hookVars === "object" ? b.hookVars : undefined });
   if (b.preview) return json(req, { front, back });
 
+  // Daniel's rule: cards only go to properties he photographed himself, one at a time.
+  if (!photo) return json(req, { error: "Snap the property first. Every postcard features your photo of it." }, 400);
   const to = b.to ?? {};
   if (!to.name || !to.line1 || !to.city || !to.state || !to.zip) return json(req, { error: "Mailing address is incomplete" }, 400);
   const key = env("LOB_API_KEY");

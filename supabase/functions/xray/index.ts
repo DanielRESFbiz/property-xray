@@ -3,7 +3,8 @@
 //   GET  /xray/status     -> which services are configured, Lob test vs live
 //   POST /xray/skiptrace  -> owner phones / emails for one property (cached per folio)
 //   POST /xray/photo      -> store a property photo (private bucket) for a postcard front
-//   POST /xray/postcard   -> preview or mail one postcard through Lob
+//   POST /xray/postcard   -> preview or mail one postcard through Lob (skips Do-not-mail owners,
+//                            repeats inside 30 days, and stops at MAX_LIVE_PER_DAY live cards)
 //   GET  /xray/leads      -> Daniel's saved properties ("My list")
 //   POST /xray/leads      -> save one or more (existing rows keep their status and notes)
 //   POST /xray/leads/update, /xray/leads/delete -> status / notes, remove
@@ -146,20 +147,32 @@ async function photoUrl(path: unknown): Promise<string> {
 }
 
 // ---------- my list ----------
-const STATUSES = ["new", "mailed", "talked", "appt", "listed", "closed", "notnow"];
+const STATUSES = ["new", "mailed", "talked", "appt", "listed", "closed", "notnow", "dnm"];
+const REPEAT_DAYS = 30; // don't mail the same folio twice inside this window unless forced
+const dailyCap = () => Number(env("MAX_LIVE_PER_DAY")) || 150; // live postcards per day, a spend guard
+async function liveSentToday() {
+  const since = new Date(); since.setUTCHours(0, 0, 0, 0);
+  const { count } = await db().from("mailings").select("id", { count: "exact", head: true }).eq("test_mode", false).gte("created_at", since.toISOString());
+  return count ?? 0;
+}
 const str = (v: unknown, n: number) => (v == null ? null : String(v).slice(0, n));
 const num = (v: unknown) => (v == null || v === "" || isNaN(Number(v)) ? null : Number(v));
 async function leadsList(req: Request) {
-  const { data, error } = await db().from("leads").select("*").order("saved_at", { ascending: false }).limit(2000);
+  const sb = db();
+  const { data, error } = await sb.from("leads").select("*").order("saved_at", { ascending: false }).limit(3000);
   if (error) return json(req, { error: error.message }, 500);
-  return json(req, { leads: data });
+  // last real mailing per property, so the list can show it and bulk mail can skip recent ones
+  const { data: m } = await sb.from("mailings").select("folio,created_at").eq("test_mode", false).order("created_at", { ascending: false }).limit(10000);
+  const last = new Map<string, string>();
+  for (const r of m ?? []) if (r.folio && !last.has(r.folio)) last.set(r.folio, r.created_at);
+  return json(req, { leads: (data ?? []).map((l) => ({ ...l, last_mailed: last.get(l.folio) ?? null })) });
 }
 async function leadsSave(req: Request) {
   const b = await req.json();
-  const items = (Array.isArray(b.items) ? b.items : [b]).slice(0, 500);
+  const items = (Array.isArray(b.items) ? b.items : [b]).slice(0, 1000);
   const rows = items.map((x: Record<string, unknown>) => ({
     folio: String(x.folio ?? "").replace(/\D/g, "").slice(0, 20), addr: str(x.addr, 120) ?? "", owner: str(x.owner, 160), mail: str(x.mail, 200),
-    yb: num(x.yb), sale: num(x.sale), dos: str(x.dos, 8), lat: num(x.lat), lon: num(x.lon),
+    yb: num(x.yb), sale: num(x.sale), dos: str(x.dos, 8), lat: num(x.lat), lon: num(x.lon), tag: str(x.tag, 60),
     ...(x.saved ? { saved_at: new Date(Number(x.saved)).toISOString() } : {}),
   })).filter((r: { folio: string; addr: string }) => r.folio && r.addr);
   if (!rows.length) return json(req, { error: "Nothing to save" }, 400);
@@ -202,6 +215,18 @@ async function postcard(req: Request) {
   const key = env("LOB_API_KEY");
   if (!key) return json(req, { error: "Postcards aren't switched on yet (no Lob key saved)." }, 503);
   const test = key.startsWith("test_");
+  const folio = String(b.folio ?? "").replace(/\D/g, "");
+  if (folio) {
+    const sb = db();
+    const { data: lead } = await sb.from("leads").select("status").eq("folio", folio).maybeSingle();
+    if (lead?.status === "dnm") return json(req, { error: "This owner is marked Do not mail.", code: "dnm" }, 409);
+    if (!test && !b.force) {
+      const since = new Date(Date.now() - REPEAT_DAYS * 864e5).toISOString();
+      const { data: rec } = await sb.from("mailings").select("created_at").eq("folio", folio).eq("test_mode", false).gte("created_at", since).limit(1);
+      if (rec?.length) return json(req, { error: `Already mailed on ${String(rec[0].created_at).slice(0, 10)}. Skipped so they don't get two cards within ${REPEAT_DAYS} days.`, code: "recent" }, 409);
+    }
+  }
+  if (!test && (await liveSentToday()) >= dailyCap()) return json(req, { error: `Daily limit of ${dailyCap()} live postcards reached. Resets at 7 PM Miami time (midnight UTC).`, code: "cap" }, 429);
   const form = new URLSearchParams({
     description: `X-Ray ${b.template} ${b.folio ?? ""}`.trim(),
     size: "4x6",
@@ -240,7 +265,7 @@ Deno.serve(async (req) => {
   try {
     if (req.method === "GET" && path === "/status") {
       const lob = env("LOB_API_KEY");
-      return json(req, { skiptrace: !!env("BATCHDATA_API_KEY"), postcards: !!lob, lob_mode: lob ? (lob.startsWith("test_") ? "test" : "live") : null, templates: Object.fromEntries(Object.entries(TEMPLATES).map(([k, v]) => [k, v.label])), hooks: Object.entries(HOOKS).map(([id, h]) => ({ id, label: h.label, for: h.for, needs: h.needs ?? [] })) });
+      return json(req, { skiptrace: !!env("BATCHDATA_API_KEY"), postcards: !!lob, sent_today: lob && !lob.startsWith("test_") ? await liveSentToday() : 0, daily_cap: dailyCap(), repeat_days: REPEAT_DAYS, lob_mode: lob ? (lob.startsWith("test_") ? "test" : "live") : null, templates: Object.fromEntries(Object.entries(TEMPLATES).map(([k, v]) => [k, v.label])), hooks: Object.entries(HOOKS).map(([id, h]) => ({ id, label: h.label, for: h.for, needs: h.needs ?? [] })) });
     }
     if (req.method === "POST" && path === "/skiptrace") return await skiptrace(req);
     if (req.method === "POST" && path === "/photo") return await photo(req);

@@ -82,6 +82,8 @@ button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 .roof .v{font:700 24px/1.1 var(--display);margin-top:4px;font-variant-numeric:tabular-nums}
 .roof .v small{font:600 14px/1 var(--display);color:var(--muted);margin-left:6px}
 .roof .d{font-size:12.5px;color:var(--muted);margin-top:3px}
+.roof.score{border-color:var(--grey);background:rgba(88,90,92,.18)}.roof.score .k{color:var(--muted)}.roof.score.hot{border-color:var(--lime);background:rgba(190,214,47,.10)}.roof.score.hot .k{color:var(--lime)}
+.scr{text-align:right;font:700 15px/1 var(--display);color:var(--lime);white-space:nowrap}
 .roof.none{border-color:var(--warn);background:rgba(255,180,60,.08)}.roof.none .k{color:var(--warn)}
 .deep .grid{margin:8px 0 0}.deep table{width:100%}.deep td{padding:4px 4px 4px 0;font-size:12.5px}
 .links{display:flex;flex-wrap:wrap;gap:8px 14px}.links a,.linkbtn{color:var(--lime);font-weight:600;text-decoration:none;background:none;border:0;padding:0;font-size:14px}
@@ -334,6 +336,7 @@ function makeTag(s){
   el.innerHTML='<div class="a"></div><div class="o"></div><div class="m"><span class="yb"></span><span class="sp"></span><span class="dd"></span></div>';
   el.querySelector('.a').textContent=title(s.addr);
   if(s.condo){const p=document.createElement('span');p.className='pill';p.textContent=s.units.length+' UNITS';el.querySelector('.a').appendChild(p)}
+  if(!s.condo){const sc=SC.get(folio13(m.FOLIO));if(sc&&sc.s>=2){const p=document.createElement('span');p.className='pill';p.textContent='SCORE '+sc.s;el.querySelector('.a').appendChild(p)}}
   el.querySelector('.o').textContent=s.condo?(title(m.SUBDIVISION)||'Condo building'):title(m.TRUE_OWNER1);
   el.querySelector('.yb').textContent=m.YEAR_BUILT?'BLT '+m.YEAR_BUILT:'';
   el.querySelector('.sp').textContent=!s.condo&&m.PRICE_1>1000?money(m.PRICE_1).replace(/,\d{3}$/,'K'):'';
@@ -374,6 +377,7 @@ function showSheet(s,unit){
       kv('Owner mailing address',mailing(u)||'—','wide'));
     if(absentee(u)){const n=document.createElement('div');n.className='note';n.textContent='Absentee owner: mails to a different address';g.lastChild.appendChild(n)}
     g.append(kv('Folio',fmtFolio(u.FOLIO)));
+    body.appendChild(scoreBox(u));
     body.appendChild(roofBox(u));
     body.appendChild(g);
     const a=document.createElement('div');a.className='actions';
@@ -433,6 +437,67 @@ function roofBox(u){
   return box;
 }
 
+// ---------- motivation score (list stacking, phase 1: free public records) ----------
+// One point per signal, 0-5:
+//   open code violation · code lien recorded · unsafe structure case · expired permit / other open building case
+//   · no homestead exemption on the state tax roll (owner doesn't live there; homes only).
+// County violation layers cover unincorporated Miami-Dade (folio 30-) only; in cities the score is homestead-only and marked partial.
+// Age-based (senior) exemptions are deliberately NOT used: scoring by age is a Fair Housing risk.
+const SIG=[['code','Open code violation'],['lien','Code lien recorded'],['unsafe','Unsafe structure case'],['bldg','Expired permit or open building case'],['nohx','No homestead (owner doesn\'t live there)']];
+const HX={idx:undefined,chunks:new Map()};
+function hxIndex(){if(HX.idx===undefined)HX.idx=fetch('data/hx/index.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).catch(()=>null);return HX.idx}
+// true = homesteaded, false = not, null = unknown (data missing or unreachable)
+async function homestead(folio){const f=String(folio||'').replace(/\D/g,'');if(f.length!==13)return null;
+  const idx=await hxIndex();if(!idx)return null;const k=f.slice(0,6);if(!idx.chunks.includes(k))return false;
+  if(!HX.chunks.has(k))HX.chunks.set(k,fetch('data/hx/'+k+'.txt').then(r=>{if(!r.ok)throw 0;return r.text()}).then(t=>new Set(t.split('\n'))).catch(()=>{HX.chunks.delete(k);return null}));
+  const s=await HX.chunks.get(k);return s?s.has(f.slice(6)):null}
+const county=f=>String(f||'').startsWith('30');
+const homeKind=d=>d==null||['sf','th','condo','mf'].includes(KIND(d));
+const folio13=v=>String(v||'').replace(/\D/g,'').slice(0,13);
+// all rows of a layer for a geometry/where, paging past the 2,000-row limit
+async function arcAll(svc,params,max=20000){const out=[];for(let off=0;off<max;){
+  const p=new URLSearchParams({returnGeometry:'false',f:'json',resultOffset:String(off),resultRecordCount:'2000',...params});const url=BASE+svc+'/FeatureServer/0/query?'+p;
+  let j;try{j=await (await fetch(url)).json()}catch(e){j=await jsonp(url)}if(j.error)throw new Error(j.error.message);
+  const rows=(j.features||[]).map(f=>f.attributes);out.push(...rows);if(!j.exceededTransferLimit||!rows.length)break;off+=rows.length}return out}
+const SIG_LAYERS=[['CodeComplianceViolation_Open_View','FOLIO',()=>'code'],['CodeComplianceViolation_Lien_View','FOLIO',()=>'lien'],
+  ['Open_Building_Violations','FOLIO,CASE_TYPE',r=>/unsafe/i.test(r.CASE_TYPE||'')?'unsafe':'bldg']];
+// county signals for every folio inside a circle (farm lists) -> Map folio -> {code,lien,unsafe,bldg}
+async function areaSignals(lat,lon,r){const m=new Map();
+  await Promise.all(SIG_LAYERS.map(async([svc,fl,kind])=>{const rows=await arcAll(svc,{geometry:lon+','+lat,geometryType:'esriGeometryPoint',inSR:'4326',spatialRel:'esriSpatialRelIntersects',distance:String(r+30),units:'esriSRUnit_Meter',outFields:fl});
+    for(const x of rows){const f=folio13(x.FOLIO);if(!f)continue;const o=m.get(f)||{};o[kind(x)]=1;m.set(f,o)}}));return m}
+// same, for a list of folios (My list)
+async function folioSignals(folios){const m=new Map();const fs=[...new Set(folios.map(folio13).filter(f=>f.length===13&&county(f)))];
+  for(let i=0;i<fs.length;i+=40){const where=fs.slice(i,i+40).map(f=>`FOLIO LIKE '${f}%'`).join(' OR ');
+    await Promise.all(SIG_LAYERS.map(async([svc,fl,kind])=>{const rows=await arcAll(svc,{where,outFields:fl},4000);
+      for(const x of rows){const f=folio13(x.FOLIO);const o=m.get(f)||{};o[kind(x)]=1;m.set(f,o)}}))}
+  return m}
+// sig: {code,lien,unsafe,bldg} from county (or null if lookup failed); hx: true/false/null; home: residential?
+function scoreOf(folio,sig,hx,home){const on=[];const f=folio13(folio);const cty=county(f);
+  if(cty&&sig)for(const k of ['code','lien','unsafe','bldg'])if(sig[k])on.push(k);
+  if(home&&hx===false)on.push('nohx');
+  return {s:on.length,on,partial:!cty||!sig||hx==null,city:!cty,t:Date.now()}}
+// scores are cached on the phone for a day so My list opens fast
+const SC={get(f){const all=store.get('scores',{});const x=all[f];return x&&Date.now()-x.t<864e5?x:null},
+  put(map){const all=store.get('scores',{});const cut=Date.now()-864e5;for(const k in all)if(all[k].t<cut)delete all[k];Object.assign(all,map);store.set('scores',all)}};
+const scoreTxt=x=>x?String(x.s)+(x.partial?'*':''):'…';
+const scoreWhy=x=>x.on.length?x.on.map(k=>SIG.find(s=>s[0]===k)[1]).join(' · '):'No signals found';
+async function scoreFolios(items){ // items: [{folio,home}] -> {folio: score}
+  const [sig,hxs]=await Promise.all([folioSignals(items.map(i=>i.folio)).catch(()=>null),Promise.all(items.map(i=>homestead(i.folio)))]);
+  const out={};items.forEach((it,n)=>{const f=folio13(it.folio);out[f]=scoreOf(f,sig?(sig.get(f)||{}):null,hxs[n],it.home)});SC.put(out);return out}
+
+function scoreBox(u){
+  const f=folio13(u.FOLIO);const box=document.createElement('div');box.className='roof score';
+  box.innerHTML='<div class="k">Motivation score</div><div class="v">…</div><div class="d"></div>';
+  const v=box.querySelector('.v'),d=box.querySelector('.d');if(!f){v.textContent='—';return box}
+  const home=homeKind(u.DOR_DESC);
+  scoreFolios([{folio:f,home}]).then(r=>{const x=r[f];
+    v.textContent=x.s+' / '+(x.city?(home?1:0):home?5:4);const sm=document.createElement('small');sm.textContent=x.s>=3?'stacked: worth a call':x.s===2?'warm':'';if(sm.textContent)v.appendChild(sm);
+    if(x.s>=3)box.classList.add('hot');
+    d.textContent=scoreWhy(x)+'. '+(x.city?'This is a city property, so county violation records don\'t cover it; only homestead counts here.':'')+(x.partial&&!x.city?'Some records couldn\'t be checked, so it may be higher.':'');
+  }).catch(()=>{v.textContent='Unavailable';d.textContent='Couldn\'t reach county records. Tap the property again to retry.'});
+  return box;
+}
+
 // ---------- deep dive: flood, zoning, permits, violations, liens ----------
 const BASE='https://services.arcgis.com/8Pc9XBTAsYuxx9Ny/arcgis/rest/services/';
 const ddCache=new Map();
@@ -453,7 +518,7 @@ async function loadDeep(s,u,perFolio){
     jobs.permits=safe(arc('miamidade_permit_data',{where:`FolioNumber='${f}'`,outFields:'PermitIssuedDate,PermitNumber,ApplicationTypeDescription,DetailDescriptionComments,EstimatedValue,ContractorName',orderByFields:'PermitIssuedDate DESC',resultRecordCount:'8'}));
     jobs.code=safe(arc('CodeComplianceViolation_Open_View',{where:`FOLIO LIKE '${f}%'`,outFields:'CASE_NUM,CASE_DATE,PROBLEM_DESC,STAT_DESC',resultRecordCount:'10'}));
     jobs.liens=safe(arc('CodeComplianceViolation_Lien_View',{where:`FOLIO LIKE '${f}%'`,outFields:'CASE_NUM,CASE_DATE,PROBLEM_DESC,LN_RECDATE',resultRecordCount:'10'}));
-    jobs.bldg=safe(arc('Open_Building_Violations',{where:`FOLIO LIKE '${f}%'`,outFields:'CASE_NUM,VIOL_NAME,OPEN_DATE',resultRecordCount:'10'}));
+    jobs.bldg=safe(arc('Open_Building_Violations',{where:`FOLIO LIKE '${f}%'`,outFields:'CASE_NUM,CASE_TYPE,VIOL_NAME,OPEN_DATE',resultRecordCount:'10'}));
   }
   const out={};await Promise.all(Object.entries(jobs).map(async([k,p])=>{out[k]=await p}));
   ddCache.set(key,out);return out;
@@ -477,7 +542,7 @@ function deepDive(s,u,perFolio){
       const flag=(k,n,items,fmt)=>{const e=kv(k,n==null?'Unavailable':n===0?'None':String(n)+(n>=10?'+':''));if(n){e.classList.add('wide');const ul=document.createElement('div');ul.className='note';ul.textContent=items.slice(0,3).map(fmt).join(' · ');e.appendChild(ul)}return e};
       g.append(flag('Open code violations',nCode,d.code||[],x=>title(x.PROBLEM_DESC)+' ('+fmtDate(epoch(x.CASE_DATE))+')'),
         flag('Code liens recorded',nLien,d.liens||[],x=>title(x.PROBLEM_DESC)+' · lien '+fmtDate(epoch(x.LN_RECDATE))),
-        flag('Open building violations',nBldg,d.bldg||[],x=>title(x.VIOL_NAME)+' ('+fmtDate(epoch(x.OPEN_DATE))+')'));
+        flag('Open building violations',nBldg,d.bldg||[],x=>title(x.CASE_TYPE||x.VIOL_NAME)+' ('+fmtDate(epoch(x.OPEN_DATE))+')'));
       const pk=kv('Permits on record',d.permits==null?'Unavailable':d.permits.length?(d.permits.length>=8?'8+':d.permits.length)+' · latest first':'None in county system','wide');
       if(d.permits&&d.permits.length){const t=document.createElement('table');t.style.marginTop='6px';const tb=document.createElement('tbody');t.appendChild(tb);
         for(const p of d.permits.slice(0,6)){const tr=document.createElement('tr');tr.innerHTML='<td></td><td></td><td></td>';
@@ -680,27 +745,33 @@ async function showList(){
     body.appendChild(box)}
   const top=document.createElement('div');top.className='actions';top.innerHTML='<button class="btn primary" id="lFarm">Build a farm list</button>';body.appendChild(top);
   const fb=document.createElement('div');fb.className='row';fb.style.cssText='gap:8px;margin:4px 0 2px';fb.innerHTML='<select class="inp" id="lTag" aria-label="List"></select><select class="inp" id="lStat" aria-label="Status"></select>';body.appendChild(fb);
+  const fb2=document.createElement('div');fb2.className='row';fb2.style.cssText='gap:8px;margin:4px 0 2px';fb2.innerHTML='<select class="inp" id="lMin" aria-label="Motivation score"><option value="0">Any score</option><option value="1">Score 1+</option><option value="2">Score 2+</option><option value="3">Score 3+</option></select><select class="inp" id="lSort" aria-label="Sort"><option value="saved">Newest saved</option><option value="score">Highest score first</option></select>';body.appendChild(fb2);
+  const sp=document.createElement('div');sp.className='legal';sp.id='lScoreMsg';sp.style.marginTop='2px';body.appendChild(sp);
   const tags=[...new Set(list.map(x=>x.tag||''))].sort();
   const addOpt=(sl,v,t)=>{const o=document.createElement('option');o.value=v;o.textContent=t;sl.appendChild(o)};
   addOpt($('lTag'),'*','All lists ('+list.length+')');for(const t of tags)addOpt($('lTag'),t,(t||'Saved while scanning')+' ('+list.filter(x=>(x.tag||'')===t).length+')');
   addOpt($('lStat'),'','Any status');
-  const F=S.listFilter||{tag:'*',status:''};$('lTag').value=tags.includes(F.tag)?F.tag:'*';
+  const F=S.listFilter||{tag:'*',status:''};$('lTag').value=tags.includes(F.tag)?F.tag:'*';$('lMin').value=String(F.min||0);$('lSort').value=F.sort||'saved';
+  const sc=x=>x._sc||(x._sc=SC.get(folio13(x.folio)));
   const r=document.createElement('div');r.className='roster';r.innerHTML='<div style="overflow-x:auto"><table><tbody></tbody></table></div>';
   const lab=v=>(LSTAT.find(s=>s[0]===v)||LSTAT[0])[1];
   for(const [v,t] of LSTAT)addOpt($('lStat'),v,t);$('lStat').value=F.status||'';
-  const shown=()=>list.filter(x=>($('lTag').value==='*'||(x.tag||'')===$('lTag').value)&&(!$('lStat').value||(x.status||'new')===$('lStat').value));
-  const applyF=()=>{S.listFilter={tag:$('lTag').value,status:$('lStat').value};const keep=new Set(shown());
-    for(const tr of tb(r).querySelectorAll('tr')){if(tr.classList.contains('led')){tr.remove();continue}tr.style.display=keep.has(tr._x)?'':'none'}};
-  $('lTag').onchange=$('lStat').onchange=applyF;
+  const shown=()=>{const min=+$('lMin').value;const out=list.filter(x=>($('lTag').value==='*'||(x.tag||'')===$('lTag').value)&&(!$('lStat').value||(x.status||'new')===$('lStat').value)&&(!min||(sc(x)&&sc(x).s>=min)));
+    if($('lSort').value==='score')out.sort((a,b)=>((sc(b)||{s:-1}).s-(sc(a)||{s:-1}).s)||(Number(b.dos||0)-Number(a.dos||0)));return out};
+  const applyF=()=>{S.listFilter={tag:$('lTag').value,status:$('lStat').value,min:+$('lMin').value,sort:$('lSort').value};const vis=shown(),keep=new Set(vis);
+    for(const tr of tb(r).querySelectorAll('tr')){if(tr.classList.contains('led')){tr.remove();continue}tr.style.display=keep.has(tr._x)?'':'none'}
+    if($('lSort').value==='score'){const rows=new Map([...tb(r).children].map(tr=>[tr._x,tr]));for(const x of vis)tb(r).appendChild(rows.get(x))}
+    else{const rows=new Map([...tb(r).children].map(tr=>[tr._x,tr]));for(const x of list){const tr=rows.get(x);if(tr)tb(r).appendChild(tr)}}};
+  $('lTag').onchange=$('lStat').onchange=$('lMin').onchange=$('lSort').onchange=applyF;
   $('lFarm').onclick=()=>{if(!online){toast('Connect the server first: ⋯ › App PIN');return}showFarm()};
-  for(const x of list){const tr=document.createElement('tr');tr.style.cursor='pointer';tr._x=x;tr.innerHTML='<td></td><td></td><td></td>';
-    tr.children[0].textContent=title(x.addr);tr.children[1].textContent=title(x.owner);tr.children[2].textContent=lab(x.status);tr.children[2].style.whiteSpace='nowrap';
+  for(const x of list){const tr=document.createElement('tr');tr.style.cursor='pointer';tr._x=x;tr.innerHTML='<td></td><td></td><td></td><td class="scr"></td>';
+    tr.children[0].textContent=title(x.addr);tr.children[1].textContent=title(x.owner);tr.children[2].textContent=lab(x.status);tr.children[2].style.whiteSpace='nowrap';tr.children[3].textContent=scoreTxt(sc(x));tr.children[3].title=sc(x)?scoreWhy(sc(x)):'';
     tr.onclick=()=>{const nx=tr.nextElementSibling;if(nx&&nx.classList.contains('led')){nx.remove();return}
-      const ed=document.createElement('tr');ed.className='led';const td=document.createElement('td');td.colSpan=3;ed.appendChild(td);
+      const ed=document.createElement('tr');ed.className='led';const td=document.createElement('td');td.colSpan=4;ed.appendChild(td);
       td.innerHTML='<div class="row" style="flex-wrap:wrap;gap:6px"><select class="inp" style="flex:1 1 120px"></select><button class="btn" style="flex:0 0 auto">Mailing label</button><button class="btn" style="flex:0 0 auto">Remove</button></div><textarea class="inp" rows="3" maxlength="2000" placeholder="Notes: who you talked to, what they said, next step" style="width:100%;margin-top:6px"></textarea><div class="legal"></div>';
       const sel=td.querySelector('select'),ta=td.querySelector('textarea'),[bLab,bDel]=td.querySelectorAll('button'),msg=td.querySelector('.legal');
       for(const [v,t] of LSTAT){const o=document.createElement('option');o.value=v;o.textContent=t;sel.appendChild(o)}sel.value=x.status||'new';ta.value=x.notes||'';
-      msg.textContent=[x.yb?'Built '+x.yb:'',Number(x.sale)>1000&&dos(x.dos)?'Last sale '+money(x.sale)+' · '+fmtDate(dos(x.dos)):'',x.mail?'Mail: '+title(x.mail):'',x.last_mailed?'Postcard mailed '+new Date(x.last_mailed).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'',x.tag?'List: '+x.tag:''].filter(Boolean).join(' · ');
+      msg.textContent=[x.yb?'Built '+x.yb:'',Number(x.sale)>1000&&dos(x.dos)?'Last sale '+money(x.sale)+' · '+fmtDate(dos(x.dos)):'',x.mail?'Mail: '+title(x.mail):'',x.last_mailed?'Postcard mailed '+new Date(x.last_mailed).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'',x.tag?'List: '+x.tag:'',sc(x)?'Score '+sc(x).s+': '+scoreWhy(sc(x))+(sc(x).city?' (city property: homestead only)':''):''].filter(Boolean).join(' · ');
       if(!online){sel.disabled=ta.disabled=true;msg.textContent+=' · Connect the server to edit status and notes.'}
       const put=async patch=>{try{await call('/leads/update',{folio:x.folio,...patch});Object.assign(x,patch);tr.children[2].textContent=lab(x.status);toast('Saved')}catch(e){toast(e.message)}};
       sel.onchange=()=>put({status:sel.value});let nt;ta.oninput=()=>{clearTimeout(nt);nt=setTimeout(()=>put({notes:ta.value}),900)};
@@ -709,12 +780,22 @@ async function showList(){
         try{if(online)await call('/leads/delete',{folio:x.folio});store.set('leads',store.get('leads',[]).filter(y=>y.folio!==x.folio));ed.remove();tr.remove();list.splice(list.indexOf(x),1);toast('Removed')}catch(e){toast(e.message)}};
       tr.after(ed)};
     tb(r).appendChild(tr)}
-  body.appendChild(r);applyF();
+  body.appendChild(r);applyF();scoreList(list,r,applyF);
   const a=document.createElement('div');a.className='actions';a.innerHTML='<button class="btn primary" id="lCopy">Copy as spreadsheet rows</button><button class="btn" id="lBack">Back to scanning</button>';body.appendChild(a);
-  $('lCopy').onclick=()=>copy(['Address\tOwner\tMailing address\tYear built\tLast sale\tSale date\tStatus\tNotes\tList\tLast mailed\tFolio',...shown().map(x=>[x.addr,x.owner,x.mail,x.yb||'',x.sale||'',x.dos||'',lab(x.status),String(x.notes||'').replace(/\s+/g,' '),x.tag||'',x.last_mailed?String(x.last_mailed).slice(0,10):'',x.folio].join('\t'))].join('\n'));
+  $('lCopy').onclick=()=>copy(['Address\tOwner\tMailing address\tYear built\tLast sale\tSale date\tStatus\tNotes\tList\tLast mailed\tScore\tSignals\tFolio',...shown().map(x=>[x.addr,x.owner,x.mail,x.yb||'',x.sale||'',x.dos||'',lab(x.status),String(x.notes||'').replace(/\s+/g,' '),x.tag||'',x.last_mailed?String(x.last_mailed).slice(0,10):'',sc(x)?scoreTxt(sc(x)):'',sc(x)?scoreWhy(sc(x)):'',x.folio].join('\t'))].join('\n'));
   $('lBack').onclick=()=>{S.pinned=null;S.target=undefined};
 }
 const tb=r=>r.querySelector('tbody');
+// score everything on My list that isn't cached yet, a batch at a time, filling the Score column as it goes
+async function scoreList(list,r,applyF){const msg=$('lScoreMsg');const todo=list.filter(x=>!x._sc);
+  const done=()=>{if(!msg.isConnected)return;const n=list.filter(x=>x._sc);const hot=n.filter(x=>x._sc.s>=3).length,warm=n.filter(x=>x._sc.s===2).length;
+    msg.textContent='Motivation score: '+hot+' at 3+, '+warm+' at 2 · * = partial (city property, or a record couldn\'t be checked). One point each: open code violation, code lien, unsafe structure, expired permit or open building case, no homestead.'};
+  done();if(!todo.length)return;
+  for(let i=0;i<todo.length;i+=120){if(!msg.isConnected)return;msg.textContent='Scoring '+Math.min(i+120,todo.length)+' of '+todo.length+'…';
+    try{const res=await scoreFolios(todo.slice(i,i+120).map(x=>({folio:x.folio,home:true})));
+      for(const x of todo.slice(i,i+120)){x._sc=res[folio13(x.folio)];const tr=[...tb(r).children].find(t=>t._x===x);if(tr){tr.children[3].textContent=scoreTxt(x._sc);tr.children[3].title=scoreWhy(x._sc)}}}
+    catch(e){msg.textContent='Couldn\'t reach county records for scoring. Open My list again to retry.';return}}
+  done();if($('lMin').value!=='0'||$('lSort').value==='score')applyF()}
 
 // ---------- farm lists + bulk postcards ----------
 // Find a street address in the county roll and return its centroid.
@@ -740,6 +821,8 @@ async function showFarm(){
     <div class="kv wide"><div class="k">Property types</div><div id="fmKinds" class="row" style="flex-wrap:wrap;gap:10px;margin-top:6px"></div></div>
     <div class="kv wide"><label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="fmPeople" checked> Skip LLCs, corporations and banks (trusts stay in)</label>
       <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-top:6px"><input type="checkbox" id="fmAbs"> Absentee owners only (mail goes somewhere else)</label></div>
+    <div class="kv wide"><label class="k" for="fmMin">Motivation score</label><select id="fmMin" class="inp" style="margin-top:4px"><option value="0" selected>Any score (keep everyone, sorted by score)</option><option value="1">1+ signal</option><option value="2">2+ signals</option><option value="3">3+ signals · most motivated</option></select>
+      <div class="legal" style="margin-top:4px">One point each: open code violation, code lien, unsafe structure, expired permit or open building case, no homestead. County violation records cover unincorporated Miami-Dade only.</div></div>
     <div class="kv wide"><label class="k" for="fmTag">List name</label><input id="fmTag" class="inp" style="margin-top:4px" maxlength="60"></div>
   </div>
   <div class="actions"><button class="btn primary" id="fmFind">Find homes</button></div>
@@ -761,18 +844,27 @@ async function showFarm(){
         const d=dos(a.DOS_1);if(yrs&&d&&d.getTime()>cut){why.recent++;continue}
         if($('fmAbs').checked&&!absentee(a)){why.local++;continue}
         const cc=f.centroid||{y:c.lat,x:c.lon};keep.push({a,lat:cc.y,lon:cc.x})}
+      out.innerHTML='<div class="empty">Scoring '+keep.length+' homes against county violations and the homestead roll…</div>';
+      const sig=await areaSignals(c.lat,c.lon,r).catch(()=>null);const hxs=await Promise.all(keep.map(k=>homestead(k.a.FOLIO)));const fresh={};
+      keep.forEach((k,i)=>{const f=folio13(k.a.FOLIO);k.sc=scoreOf(f,sig?(sig.get(f)||{}):null,hxs[i],true);fresh[f]=k.sc});SC.put(fresh);
+      const min=+$('fmMin').value;why.score=0;
+      for(let i=keep.length-1;i>=0;i--)if(keep[i].sc.s<min){keep.splice(i,1);why.score++}
+      keep.sort((x,y)=>y.sc.s-x.sc.s);
+      const hot=keep.filter(k=>k.sc.s>=3).length,warm=keep.filter(k=>k.sc.s===2).length,part=keep.filter(k=>k.sc.partial).length;
       const cnt={};for(const k of keep){const t=KIND(k.a.DOR_DESC);cnt[t]=(cnt[t]||0)+1}
       out.textContent='';const box=document.createElement('div');box.className='kv wide';
       box.innerHTML='<div class="k">Found</div><div class="v"></div><div class="legal" style="margin-top:4px"></div>';
       box.querySelector('.v').textContent=keep.length+' properties · '+KINDS.filter(k=>cnt[k[0]]).map(k=>cnt[k[0]]+' '+k[1].toLowerCase()).join(', ');
-      box.querySelector('.legal').textContent='Left out: '+[why.type&&why.type+' other property types',why.company&&why.company+' company-owned',why.recent&&why.recent+' bought in the last '+yrs+' years',why.local&&why.local+' owner-occupied'].filter(Boolean).join(', ')+(feats.length>=2000?'. The county returns 2,000 parcels max, so shrink the radius to get everything.':'.');
+      const sv=document.createElement('div');sv.className='v';sv.style.cssText='font-size:14px;color:var(--lime);margin-top:4px';
+      sv.textContent='Motivation score: '+hot+' at 3+ · '+warm+' at 2'+(part?' · '+part+' partial (city homes or records unreachable)':'')+(sig?'':' · county violation records unreachable, homestead only');box.insertBefore(sv,box.querySelector('.legal'));
+      box.querySelector('.legal').textContent='Left out: '+[why.type&&why.type+' other property types',why.company&&why.company+' company-owned',why.recent&&why.recent+' bought in the last '+yrs+' years',why.local&&why.local+' owner-occupied',why.score&&why.score+' below score '+min].filter(Boolean).join(', ')+(feats.length>=2000?'. The county returns 2,000 parcels max, so shrink the radius to get everything.':'.');
       out.appendChild(box);
       if(!keep.length)return;
       const a=document.createElement('div');a.className='actions';const b=document.createElement('button');b.className='btn primary';b.textContent='Add '+keep.length+' to My list';a.appendChild(b);out.appendChild(a);
       b.onclick=async()=>{b.disabled=true;b.textContent='Saving…';const tag=$('fmTag').value.trim()||null;
         try{let added=0,had=0;const items=keep.map(k=>leadFrom(k.a,k.lat,k.lon,tag));
           for(let i=0;i<items.length;i+=500){const r=await call('/leads',{items:items.slice(i,i+500)});added+=r.saved;had+=r.existed}
-          b.textContent='Saved ✓';toast(added+' added'+(had?', '+had+' were already on your list':''));S.listFilter={tag:tag||'',status:''};setTimeout(showList,700)}
+          b.textContent='Saved ✓';toast(added+' added'+(had?', '+had+' were already on your list':''));S.listFilter={tag:tag||'',status:'',min:min,sort:'score'};setTimeout(showList,700)}
         catch(e){b.disabled=false;b.textContent='Add '+keep.length+' to My list';toast(e.message)}};
     }catch(e){out.innerHTML='';const d=document.createElement('div');d.className='empty';d.textContent=e.message;out.appendChild(d)}};
 }

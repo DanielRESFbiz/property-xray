@@ -221,6 +221,13 @@ function buildSites(features){
     s.condo=s.units.length>1||s.units.some(u=>u.CONDO_FLAG==='Y');s.main=s.units[0]}
   return [...sites.values()];
 }
+// Load one saved property straight from the county roll by folio (for sending from My list).
+async function loadParcel(folio){const f=String(folio||'').replace(/\D/g,'');if(!f)throw new Error('This saved home has no folio');
+  const p=new URLSearchParams({where:`FOLIO='${f}'`,outFields:FIELDS,returnCentroid:'true',returnGeometry:'false',outSR:'4326',resultRecordCount:'5',f:'json'});
+  const url=SERVICE+'?'+p;let j;try{j=await (await fetch(url)).json()}catch(e){j=await jsonp(url)}
+  if(j.error)throw new Error(j.error.message||'County service error');
+  const s=buildSites(j.features||[])[0];if(!s)throw new Error('County records don\'t have folio '+fmtFolio(f)+' right now');
+  return {s,u:s.units.find(x=>x.FOLIO===f)||s.main}}
 async function maybeFetch(force){
   if(S.lat==null||S.fetching)return;
   if(!force&&S.lastFetch&&dist(S.lat,S.lon,S.lastFetch.lat,S.lastFetch.lon)<S.radius*0.35)return;
@@ -574,12 +581,12 @@ async function call(path,body){
   const r=await fetch(api.url()+path,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-app-pin':api.pin()},body:body?JSON.stringify(body):undefined});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('Server error '+r.status));return j;
 }
-function sheetPage(titleTxt,subTxt,back){
+function sheetPage(titleTxt,subTxt,back,backLabel){
   const body=$('sheetBody');body.textContent='';$('sheet').classList.add('open');
   const h=document.createElement('div');h.className='sh-head';h.innerHTML='<div style="min-width:0"><h2></h2><div class="sub"></div></div>';
   h.querySelector('h2').textContent=titleTxt;h.querySelector('.sub').textContent=subTxt;body.appendChild(h);
   const main=document.createElement('div');body.appendChild(main);
-  const b=document.createElement('button');b.className='btn';b.style.width='100%';b.style.marginTop='12px';b.textContent='Back to property';b.onclick=back;body.appendChild(b);
+  const b=document.createElement('button');b.className='btn';b.style.width='100%';b.style.marginTop='12px';b.textContent=backLabel||'Back to property';b.onclick=back;body.appendChild(b);
   return main;
 }
 const isPerson=n=>n&&!/\b(LLC|INC|CORP|CO|TR|TRUST|TRS|LTD|LP|BANK|ASSN|ASSOC|COMPANY|HOLDINGS|PROPERTIES|INVESTMENTS|GROUP|CHURCH|COUNTY|CITY|STATE|ESTATE|EST)\b/i.test(n);
@@ -623,10 +630,10 @@ function shrinkPhoto(file){return new Promise((ok,bad)=>{const url=URL.createObj
     c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);
     URL.revokeObjectURL(url);ok(c.toDataURL('image/jpeg',0.85))};
   im.onerror=()=>{URL.revokeObjectURL(url);bad(new Error('That file isn’t a photo this phone can read'))};im.src=url})}
-async function showPostcard(s,u){
+async function showPostcard(s,u,backFn){
   S.pinned=s;S.target=s;
-  const back=()=>showSheet(s,s.condo?u:undefined);
-  const main=sheetPage('Send a postcard','To the owner’s mailing address',back);
+  const back=backFn||(()=>showSheet(s,s.condo?u:undefined));
+  const main=sheetPage('Send a postcard','To the owner’s mailing address',back,backFn?'Back to My list':'');
   const country=(u.TRUE_MAILING_COUNTRY||'USA').trim().toUpperCase();
   const to={name:title([u.TRUE_OWNER1].filter(Boolean).join('')).slice(0,40),line1:title(u.TRUE_MAILING_ADDR1),line2:title(u.TRUE_MAILING_ADDR2||''),city:title(u.TRUE_MAILING_CITY),state:String(u.TRUE_MAILING_STATE||'').trim().toUpperCase(),zip:String(u.TRUE_MAILING_ZIP_CODE||'').trim().slice(0,5)};
   if(country&&country!=='USA'&&country!=='US'){main.innerHTML='<div class="empty">This owner mails to an address outside the US. International postcards aren\'t set up yet.</div>';return}
@@ -637,7 +644,7 @@ async function showPostcard(s,u){
     <div class="kv"><label class="k" for="pcFirst">Greeting name</label><input id="pcFirst" class="inp" style="margin-top:4px" maxlength="20"></div>
     <div class="kv"><label class="k" for="pcAddr">Mention address</label><input id="pcAddr" class="inp" style="margin-top:4px" maxlength="40"></div>
     <div class="kv wide"><label class="k" for="pcNote">Personal line (optional)</label><input id="pcNote" class="inp" style="margin-top:4px" maxlength="90" placeholder="e.g. Love what you did with the front garden!"></div>
-    <div class="kv wide"><div class="k">Property photo (optional)</div>
+    <div class="kv wide"><div class="k">Property photo (required)</div>
       <div class="row" style="margin-top:6px;gap:8px;align-items:center;flex-wrap:wrap">
         <label class="btn primary" style="flex:0 0 auto">📷 Snap photo<input id="pcCam" type="file" accept="image/*" capture="environment" hidden></label>
         <label class="btn" style="flex:0 0 auto">Library<input id="pcLib" type="file" accept="image/*" hidden></label>
@@ -660,7 +667,7 @@ async function showPostcard(s,u){
     const row=document.createElement('div');row.className='row';row.style.marginTop='8px';
     const inp=document.createElement('input');inp.className='inp';inp.type='password';inp.placeholder='App PIN';inp.value=api.pin();
     const go=document.createElement('button');go.className='btn primary';go.textContent='Connect';go.style.flex='0 0 auto';
-    go.onclick=()=>{store.set('apiPin',inp.value.trim());$('apiPin').value=inp.value.trim();showPostcard(s,u)};
+    go.onclick=()=>{store.set('apiPin',inp.value.trim());$('apiPin').value=inp.value.trim();showPostcard(s,u,backFn)};
     row.append(inp,go);m.appendChild(row);return}
   const sel=$('pcTpl');for(const [k,v] of Object.entries(st.templates||{})){const o=document.createElement('option');o.value=k;o.textContent=v;sel.appendChild(o)}
   if(/^(OFFICE|STORE|RETAIL|WAREHOUSE|INDUSTRIAL|COMMERCIAL|HOTEL|RESTAURANT|MULTIFAMILY)/i.test(u.DOR_DESC||''))sel.value='biz';
@@ -743,35 +750,46 @@ async function showList(){
     for(const a of up){const d=document.createElement('div');d.className='v';d.style.fontSize='14px';
       d.textContent=a.nx.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · '+title(a.x.addr)+' · '+a.yrs+' yr'+(a.yrs>1?'s':'')+(a.days<=14?' · mail now':'');box.appendChild(d)}
     body.appendChild(box)}
+  // Ready to mail: homes saved while scanning that haven't had a real card yet (a live send flips New to Mailed)
+  const savedAt=x=>{const t=x.saved_at?Date.parse(x.saved_at):Number(x.saved);return isFinite(t)?t:0};
+  const ready=list.filter(x=>!x.tag&&(x.status||'new')==='new'),fresh2=ready.filter(x=>savedAt(x)>=Date.now()-2*864e5);
+  if(ready.length){const box=document.createElement('div');box.className='kv wide';box.style.marginBottom='10px';
+    box.innerHTML='<div class="k">Ready to mail</div><div class="v" style="font-size:15px"></div><div class="legal" style="margin-top:4px">Tap a home, then Send postcard. One card at a time, with your photo of the property (snap it again or pick it from your camera roll).</div><div class="actions" style="margin-top:6px"><button class="btn primary" id="lReady">Show them</button></div>';
+    box.querySelector('.v').textContent=ready.length+' home'+(ready.length>1?'s':'')+' you saved while scanning, not mailed yet'+(fresh2.length?' · '+fresh2.length+' from the last 2 days':'');
+    body.appendChild(box)}
   const top=document.createElement('div');top.className='actions';top.innerHTML='<button class="btn primary" id="lFarm">Build a farm list</button>';body.appendChild(top);
   const fb=document.createElement('div');fb.className='row';fb.style.cssText='gap:8px;margin:4px 0 2px';fb.innerHTML='<select class="inp" id="lTag" aria-label="List"></select><select class="inp" id="lStat" aria-label="Status"></select>';body.appendChild(fb);
-  const fb2=document.createElement('div');fb2.className='row';fb2.style.cssText='gap:8px;margin:4px 0 2px';fb2.innerHTML='<select class="inp" id="lMin" aria-label="Motivation score"><option value="0">Any score</option><option value="1">Score 1+</option><option value="2">Score 2+</option><option value="3">Score 3+</option></select><select class="inp" id="lSort" aria-label="Sort"><option value="saved">Newest saved</option><option value="score">Highest score first</option></select>';body.appendChild(fb2);
+  const fb2=document.createElement('div');fb2.className='row';fb2.style.cssText='gap:8px;margin:4px 0 2px';fb2.innerHTML='<select class="inp" id="lMin" aria-label="Motivation score"><option value="0">Any score</option><option value="1">Score 1+</option><option value="2">Score 2+</option><option value="3">Score 3+</option></select><select class="inp" id="lSort" aria-label="Sort"><option value="saved">Newest saved</option><option value="score">Highest score first</option></select><select class="inp" id="lWhen" aria-label="Saved"><option value="0">Saved any time</option><option value="1">Saved today</option><option value="2">Last 2 days</option><option value="7">Last 7 days</option></select>';body.appendChild(fb2);
   const sp=document.createElement('div');sp.className='legal';sp.id='lScoreMsg';sp.style.marginTop='2px';body.appendChild(sp);
   const tags=[...new Set(list.map(x=>x.tag||''))].sort();
   const addOpt=(sl,v,t)=>{const o=document.createElement('option');o.value=v;o.textContent=t;sl.appendChild(o)};
   addOpt($('lTag'),'*','All lists ('+list.length+')');for(const t of tags)addOpt($('lTag'),t,(t||'Saved while scanning')+' ('+list.filter(x=>(x.tag||'')===t).length+')');
   addOpt($('lStat'),'','Any status');
-  const F=S.listFilter||{tag:'*',status:''};$('lTag').value=tags.includes(F.tag)?F.tag:'*';$('lMin').value=String(F.min||0);$('lSort').value=F.sort||'saved';
+  const F=S.listFilter||{tag:'*',status:''};$('lTag').value=tags.includes(F.tag)?F.tag:'*';$('lMin').value=String(F.min||0);$('lSort').value=F.sort||'saved';$('lWhen').value=String(F.when||0);
   const sc=x=>x._sc||(x._sc=SC.get(folio13(x.folio)));
   const r=document.createElement('div');r.className='roster';r.innerHTML='<div style="overflow-x:auto"><table><tbody></tbody></table></div>';
   const lab=v=>(LSTAT.find(s=>s[0]===v)||LSTAT[0])[1];
   for(const [v,t] of LSTAT)addOpt($('lStat'),v,t);$('lStat').value=F.status||'';
-  const shown=()=>{const min=+$('lMin').value;const out=list.filter(x=>($('lTag').value==='*'||(x.tag||'')===$('lTag').value)&&(!$('lStat').value||(x.status||'new')===$('lStat').value)&&(!min||(sc(x)&&sc(x).s>=min)));
+  const shown=()=>{const min=+$('lMin').value,wd=+$('lWhen').value;const since=wd===1?new Date().setHours(0,0,0,0):Date.now()-wd*864e5;const out=list.filter(x=>(!wd||savedAt(x)>=since)&&($('lTag').value==='*'||(x.tag||'')===$('lTag').value)&&(!$('lStat').value||(x.status||'new')===$('lStat').value)&&(!min||(sc(x)&&sc(x).s>=min)));
     if($('lSort').value==='score')out.sort((a,b)=>((sc(b)||{s:-1}).s-(sc(a)||{s:-1}).s)||(Number(b.dos||0)-Number(a.dos||0)));return out};
-  const applyF=()=>{S.listFilter={tag:$('lTag').value,status:$('lStat').value,min:+$('lMin').value,sort:$('lSort').value};const vis=shown(),keep=new Set(vis);
+  const applyF=()=>{S.listFilter={tag:$('lTag').value,status:$('lStat').value,min:+$('lMin').value,sort:$('lSort').value,when:+$('lWhen').value};const vis=shown(),keep=new Set(vis);
     for(const tr of tb(r).querySelectorAll('tr')){if(tr.classList.contains('led')){tr.remove();continue}tr.style.display=keep.has(tr._x)?'':'none'}
     if($('lSort').value==='score'){const rows=new Map([...tb(r).children].map(tr=>[tr._x,tr]));for(const x of vis)tb(r).appendChild(rows.get(x))}
     else{const rows=new Map([...tb(r).children].map(tr=>[tr._x,tr]));for(const x of list){const tr=rows.get(x);if(tr)tb(r).appendChild(tr)}}};
-  $('lTag').onchange=$('lStat').onchange=$('lMin').onchange=$('lSort').onchange=applyF;
+  $('lTag').onchange=$('lStat').onchange=$('lMin').onchange=$('lSort').onchange=$('lWhen').onchange=applyF;
+  if($('lReady'))$('lReady').onclick=()=>{if(tags.includes(''))$('lTag').value='';$('lStat').value='new';$('lMin').value='0';$('lSort').value='saved';$('lWhen').value='0';applyF();$('lTag').scrollIntoView({behavior:'smooth',block:'start'})};
   $('lFarm').onclick=()=>{if(!online){toast('Connect the server first: ⋯ › App PIN');return}showFarm()};
   for(const x of list){const tr=document.createElement('tr');tr.style.cursor='pointer';tr._x=x;tr.innerHTML='<td></td><td></td><td></td><td class="scr"></td>';
     tr.children[0].textContent=title(x.addr);tr.children[1].textContent=title(x.owner);tr.children[2].textContent=lab(x.status);tr.children[2].style.whiteSpace='nowrap';tr.children[3].textContent=scoreTxt(sc(x));tr.children[3].title=sc(x)?scoreWhy(sc(x)):'';
     tr.onclick=()=>{const nx=tr.nextElementSibling;if(nx&&nx.classList.contains('led')){nx.remove();return}
       const ed=document.createElement('tr');ed.className='led';const td=document.createElement('td');td.colSpan=4;ed.appendChild(td);
-      td.innerHTML='<div class="row" style="flex-wrap:wrap;gap:6px"><select class="inp" style="flex:1 1 120px"></select><button class="btn" style="flex:0 0 auto">Mailing label</button><button class="btn" style="flex:0 0 auto">Remove</button></div><textarea class="inp" rows="3" maxlength="2000" placeholder="Notes: who you talked to, what they said, next step" style="width:100%;margin-top:6px"></textarea><div class="legal"></div>';
-      const sel=td.querySelector('select'),ta=td.querySelector('textarea'),[bLab,bDel]=td.querySelectorAll('button'),msg=td.querySelector('.legal');
+      td.innerHTML='<button class="btn primary" style="width:100%;margin-bottom:6px">✉ Send postcard</button><div class="row" style="flex-wrap:wrap;gap:6px"><select class="inp" style="flex:1 1 120px"></select><button class="btn" style="flex:0 0 auto">Mailing label</button><button class="btn" style="flex:0 0 auto">Remove</button></div><textarea class="inp" rows="3" maxlength="2000" placeholder="Notes: who you talked to, what they said, next step" style="width:100%;margin-top:6px"></textarea><div class="legal"></div>';
+      const sel=td.querySelector('select'),ta=td.querySelector('textarea'),[bCard,bLab,bDel]=td.querySelectorAll('button'),msg=td.querySelector('.legal');
+      if(x.status==='dnm')bCard.style.display='none';
+      bCard.onclick=async()=>{if(!online){toast('Connect the server first: ⋯ › App PIN');return}bCard.disabled=true;bCard.textContent='Pulling county record…';
+        try{const p=await loadParcel(x.folio);showPostcard(p.s,p.u,showList)}catch(e){bCard.disabled=false;bCard.textContent='✉ Send postcard';toast(e.message)}};
       for(const [v,t] of LSTAT){const o=document.createElement('option');o.value=v;o.textContent=t;sel.appendChild(o)}sel.value=x.status||'new';ta.value=x.notes||'';
-      msg.textContent=[x.yb?'Built '+x.yb:'',Number(x.sale)>1000&&dos(x.dos)?'Last sale '+money(x.sale)+' · '+fmtDate(dos(x.dos)):'',x.mail?'Mail: '+title(x.mail):'',x.last_mailed?'Postcard mailed '+new Date(x.last_mailed).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'',x.tag?'List: '+x.tag:'',sc(x)?'Score '+sc(x).s+': '+scoreWhy(sc(x))+(sc(x).city?' (city property: homestead only)':''):''].filter(Boolean).join(' · ');
+      msg.textContent=[savedAt(x)?'Saved '+new Date(savedAt(x)).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'',x.yb?'Built '+x.yb:'',Number(x.sale)>1000&&dos(x.dos)?'Last sale '+money(x.sale)+' · '+fmtDate(dos(x.dos)):'',x.mail?'Mail: '+title(x.mail):'',x.last_mailed?'Last postcard '+new Date(x.last_mailed).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'',x.tag?'List: '+x.tag:'',sc(x)?'Score '+sc(x).s+': '+scoreWhy(sc(x))+(sc(x).city?' (city property: homestead only)':''):''].filter(Boolean).join(' · ');
       if(!online){sel.disabled=ta.disabled=true;msg.textContent+=' · Connect the server to edit status and notes.'}
       const put=async patch=>{try{await call('/leads/update',{folio:x.folio,...patch});Object.assign(x,patch);tr.children[2].textContent=lab(x.status);toast('Saved')}catch(e){toast(e.message)}};
       sel.onchange=()=>put({status:sel.value});let nt;ta.oninput=()=>{clearTimeout(nt);nt=setTimeout(()=>put({notes:ta.value}),900)};
